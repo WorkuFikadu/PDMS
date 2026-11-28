@@ -1,1417 +1,657 @@
-// frontend/src/components/LoginPage.jsx
-import React, { useState, useEffect } from 'react';
+// frontend/src/components/LoginPage.jsx  — Clean Professional Redesign
+import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../api';
 import HealthTechBg from './HealthTechBg';
 import {
-  ShieldCheck, Lock, User, Building2, KeyRound, Fingerprint,
-  QrCode, ArrowRight, CheckCircle2, AlertCircle, Eye, EyeOff,
-  Stethoscope, Sparkles, HeartPulse, Hospital, Shield, Globe,
-  RotateCcw, MessageSquare, X, Check, Activity, Bed, Users
+  Shield, Eye, EyeOff, Fingerprint, ArrowRight, ArrowLeft,
+  CheckCircle2, AlertCircle, Loader2, Lock, KeyRound, Phone,
+  RefreshCw, ChevronDown, Building2, User, HeartPulse, X
 } from 'lucide-react';
 
-// Built-in national facility catalog fallback (guarantees zero empty dropdowns)
-const DEFAULT_ETHIOPIAN_FACILITIES = [
-  { id: 'FAC-JUMC', name: 'Jimma Medical Center (JMC)', code: 'JMC-ETH', region: 'Oromia' },
-  { id: 'FAC-TASH', name: 'Tikur Anbessa (Black Lion) Specialized Hospital', code: 'TASH-ETH', region: 'Addis Ababa' },
-  { id: 'FAC-ALERT', name: 'ALERT Hospital (All Africa Leprosy)', code: 'ALERT-ETH', region: 'Addis Ababa' },
-  { id: 'FAC-YEKAT', name: 'Yekatit 12 Hospital Medical College', code: 'YEK12-ETH', region: 'Addis Ababa' },
-  { id: 'FAC-GHION', name: "St. Paul's Hospital Millennium Medical College", code: 'SPHMMC-ETH', region: 'Addis Ababa' },
-  { id: 'FAC-SHENEN', name: 'Shenen Gibe General Hospital', code: 'SGGH-ETH', region: 'Oromia' },
-  { id: 'FAC-AGARO', name: 'Agaro General Hospital', code: 'AGARO-ETH', region: 'Oromia' },
-  { id: 'FAC-NEKMT', name: 'Nekemte Specialized Hospital', code: 'NSH-ETH', region: 'Oromia' },
-  { id: 'FAC-GONDAR', name: 'University of Gondar Comprehensive Hospital', code: 'UOG-ETH', region: 'Amhara' },
-  { id: 'FAC-HAWASA', name: 'Hawassa University Comprehensive Referral Hosp', code: 'HUCSH-ETH', region: 'Sidama' },
-  { id: 'FAC-MEKELE', name: 'Ayder Comprehensive Specialized Hospital', code: 'AYDER-ETH', region: 'Tigray' },
-  { id: 'FAC-DESIE', name: 'Dessie Comprehensive Specialized Hospital', code: 'DCSH-ETH', region: 'Amhara' },
-  { id: 'FAC-ADAMA', name: 'Adama Hospital Medical College', code: 'AHMC-ETH', region: 'Oromia' }
+// ── Fallback facility list ────────────────────────────────────────────────────
+const DEFAULT_FACILITIES = [
+  { id: 'FAC-JUMC',  name: 'Jimma Medical Center (JMC)',              code: 'JMC-ETH',    region: 'Oromia' },
+  { id: 'FAC-TASH',  name: 'Tikur Anbessa (Black Lion) Hosp.',        code: 'TASH-ETH',   region: 'Addis Ababa' },
+  { id: 'FAC-ALERT', name: 'ALERT Hospital',                          code: 'ALERT-ETH',  region: 'Addis Ababa' },
+  { id: 'FAC-YEKAT', name: 'Yekatit 12 Hospital Medical College',     code: 'YEK12-ETH',  region: 'Addis Ababa' },
+  { id: 'FAC-GHION', name: "St. Paul's Hospital Millennium Med. Col.", code: 'SPHMMC-ETH', region: 'Addis Ababa' },
+  { id: 'FAC-SHENEN',name: 'Shenen Gibe General Hospital',            code: 'SGGH-ETH',   region: 'Oromia' },
+  { id: 'FAC-AGARO', name: 'Agaro General Hospital',                  code: 'AGARO-ETH',  region: 'Oromia' },
+  { id: 'FAC-NEKMT', name: 'Nekemte Specialized Hospital',            code: 'NSH-ETH',    region: 'Oromia' },
+  { id: 'FAC-GONDAR',name: 'Univ. of Gondar Comprehensive Hospital',  code: 'UOG-ETH',    region: 'Amhara' },
+  { id: 'FAC-HAWASA',name: 'Hawassa Univ. Comprehensive Referral H.', code: 'HUCSH-ETH',  region: 'Sidama' },
+  { id: 'FAC-MEKELE',name: 'Ayder Comprehensive Specialized Hospital',code: 'AYDER-ETH',  region: 'Tigray' },
+  { id: 'FAC-DESIE', name: 'Dessie Comprehensive Specialized Hospital',code: 'DCSH-ETH',  region: 'Amhara' },
+  { id: 'FAC-ADAMA', name: 'Adama Hospital Medical College',          code: 'AHMC-ETH',   region: 'Oromia' },
 ];
 
-// Department clinical roles defined by healthcare facility
-const HOSPITAL_ROLES = {
-  'FAC-JUMC': [
-    { roleTitle: 'Specialist Physician & Consultant', dept: 'OPD & Internal Medicine', username: 'dr_abebe', role: 'DOCTOR', icon: '🩺' },
-    { roleTitle: 'Emergency & Triage Nursing Officer', dept: 'Emergency Department & Triage', username: 'nurse_fatuma', role: 'NURSE', icon: '👩‍⚕️' },
-    { roleTitle: 'Clinical Pharmacist & Dispenser', dept: 'Central Digital Pharmacy', username: 'pharm_tigist', role: 'PHARMACIST', icon: '💊' },
-    { roleTitle: 'Diagnostic Laboratory Technologist', dept: 'Pathology & Clinical Chemistry', username: 'lab_dawit', role: 'LAB_TECH', icon: '🔬' },
-    { roleTitle: 'Patient Admissions & Records Officer', dept: 'Fayda National Health Registry', username: 'reg_almaz', role: 'REGISTRATION_OFFICER', icon: '📋' },
-    { roleTitle: 'Medical Director & Hospital Administrator', dept: 'Executive Hospital Governance', username: 'admin_worku', role: 'FACILITY_ADMIN', icon: '🛡️' }
-  ],
-  'FAC-SHENEN': [
-    { roleTitle: 'General Surgeon & Clinical Physician', dept: 'General Surgery & Inpatient', username: 'dr_chala', role: 'DOCTOR', icon: '🩺' },
-    { roleTitle: 'Inpatient & Maternity Ward Nurse', dept: 'Inpatient Nursing Services', username: 'nurse_fatuma', role: 'NURSE', icon: '👩‍⚕️' },
-    { roleTitle: 'Pharmacy & Drug Store Lead', dept: 'Hospital Pharmacy', username: 'pharm_tigist', role: 'PHARMACIST', icon: '💊' },
-    { roleTitle: 'Patient Intake & Registration Officer', dept: 'Reception & Records', username: 'reg_almaz', role: 'REGISTRATION_OFFICER', icon: '📋' }
-  ],
-  'FAC-AGARO': [
-    { roleTitle: 'Primary Care Physician / Clinic Lead', dept: 'General Outpatient & Triage', username: 'dr_tariku', role: 'DOCTOR', icon: '🩺' },
-    { roleTitle: 'Community Health & Maternal Nurse', dept: 'Primary Care & Referral', username: 'nurse_fatuma', role: 'NURSE', icon: '👩‍⚕️' },
-    { roleTitle: 'Rural Health Intake & Registry Officer', dept: 'Outpatient Registration Desk', username: 'reg_almaz', role: 'REGISTRATION_OFFICER', icon: '📋' }
-  ],
-  'FAC-TASH': [
-    { roleTitle: 'Tertiary Referral Specialist & Oncologist', dept: 'Specialized Consultations & Oncology', username: 'dr_abebe', role: 'DOCTOR', icon: '🩺' },
-    { roleTitle: 'Trauma & Critical Care Nurse', dept: 'Emergency Trauma Center (ICU)', username: 'nurse_fatuma', role: 'NURSE', icon: '👩‍⚕️' },
-    { roleTitle: 'Hospital Pharmacotherapy Specialist', dept: 'Specialized Pharmacy Services', username: 'pharm_tigist', role: 'PHARMACIST', icon: '💊' },
-    { roleTitle: 'National Health Spine Administrator', dept: 'MOH Interoperability Office', username: 'admin_worku', role: 'FACILITY_ADMIN', icon: '🛡️' }
-  ]
-};
+// ── Reusable sub-components ───────────────────────────────────────────────────
+function InputField({ label, type = 'text', value, onChange, placeholder, icon: Icon, rightEl, autoFocus, disabled }) {
+  return (
+    <div className="space-y-1.5">
+      {label && <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wide">{label}</label>}
+      <div className="relative">
+        {Icon && <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />}
+        <input
+          type={type}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
+          disabled={disabled}
+          className={`w-full ${Icon ? 'pl-10' : 'pl-4'} ${rightEl ? 'pr-10' : 'pr-4'} py-3 bg-slate-800/80 border border-slate-700 rounded-xl text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/40 transition disabled:opacity-50`}
+        />
+        {rightEl && <div className="absolute right-3 top-1/2 -translate-y-1/2">{rightEl}</div>}
+      </div>
+    </div>
+  );
+}
 
-const getRolesForFacility = (facId, facName) => {
-  if (HOSPITAL_ROLES[facId]) return HOSPITAL_ROLES[facId];
-  return [
-    { roleTitle: 'Attending Physician / Specialist', dept: `${facName || 'Hospital'} · Medical OPD`, username: 'dr_abebe', role: 'DOCTOR', icon: '🩺' },
-    { roleTitle: 'Head Nurse & Triage In-Charge', dept: `${facName || 'Hospital'} · Clinical Ward`, username: 'nurse_fatuma', role: 'NURSE', icon: '👩‍⚕️' },
-    { roleTitle: 'Hospital Pharmacist', dept: `${facName || 'Hospital'} · Dispensary`, username: 'pharm_tigist', role: 'PHARMACIST', icon: '💊' },
-    { roleTitle: 'Registration & Admissions Officer', dept: `${facName || 'Hospital'} · Patient Intake`, username: 'reg_almaz', role: 'REGISTRATION_OFFICER', icon: '📋' }
-  ];
-};
+function ErrorBox({ msg }) {
+  if (!msg) return null;
+  return (
+    <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2.5 text-xs text-rose-300">
+      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+      <span>{msg}</span>
+    </div>
+  );
+}
 
-export default function LoginPage({
-  onLoginSuccess, facilities = [], lang = 'en', setLang
-}) {
-  const [authMode, setAuthMode] = useState('CREDENTIALS'); // 'CREDENTIALS' | 'FAYDA'
-  const [selectedFacilityId, setSelectedFacilityId] = useState('FAC-JUMC');
-  const [selectedRoleTitle, setSelectedRoleTitle] = useState('Specialist Physician & Consultant');
+function DemoBox({ label, value }) {
+  if (!value) return null;
+  return (
+    <div className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2 text-xs text-amber-300">
+      <span className="font-semibold">{label}:</span>
+      <span className="font-mono tracking-widest font-bold text-amber-200">{value}</span>
+      <span className="text-amber-500 ml-auto">(Simulation)</span>
+    </div>
+  );
+}
+
+function PrimaryBtn({ children, onClick, loading, disabled, type = 'button' }) {
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={loading || disabled}
+      className="w-full flex items-center justify-center gap-2 py-3 px-6 bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-500 text-white font-bold rounded-xl transition text-sm cursor-pointer disabled:cursor-not-allowed"
+    >
+      {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : children}
+    </button>
+  );
+}
+
+// ── OTP digit input ───────────────────────────────────────────────────────────
+function OtpInput({ value, onChange }) {
+  const digits = (value + '      ').slice(0, 6).split('');
+  const refs = Array.from({ length: 6 }, () => useRef(null));
+  const handleKey = (i, e) => {
+    if (e.key === 'Backspace') {
+      const next = [...digits]; next[i] = ' ';
+      onChange(next.join('').trimEnd());
+      if (i > 0) refs[i - 1].current?.focus();
+    } else if (/^\d$/.test(e.key)) {
+      const next = [...digits]; next[i] = e.key;
+      onChange(next.join('').trimEnd());
+      if (i < 5) refs[i + 1].current?.focus();
+    }
+  };
+  return (
+    <div className="flex gap-2 justify-center">
+      {digits.map((d, i) => (
+        <input
+          key={i}
+          ref={refs[i]}
+          type="text"
+          inputMode="numeric"
+          maxLength={1}
+          value={d.trim()}
+          onKeyDown={e => handleKey(i, e)}
+          onChange={() => {}}
+          onClick={() => refs[i].current?.select()}
+          className="w-11 h-12 text-center text-xl font-bold bg-slate-800 border border-slate-600 rounded-xl text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500/40 transition"
+        />
+      ))}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+export default function LoginPage({ onLoginSuccess, facilities = [] }) {
+  const allFacilities = facilities.length > 0 ? facilities : DEFAULT_FACILITIES;
+
+  // ── Form state ──────────────────────────────────────────────────────────────
+  const [tab, setTab]           = useState('staff');       // 'staff' | 'fayda'
+  const [facilityId, setFacId]  = useState('FAC-JUMC');
   const [username, setUsername] = useState('dr_abebe');
   const [password, setPassword] = useState('demo123');
-  const [showPassword, setShowPassword] = useState(false);
+  const [showPw, setShowPw]     = useState(false);
+  const [loading, setLoading]   = useState(false);
+  const [error, setError]       = useState('');
 
-  // Fayda login state
-  const [faydaFin, setFaydaFin] = useState('1985-7821-4923');
-  const [biometricScanning, setBiometricScanning] = useState(false);
-  const [biometricSuccess, setBiometricSuccess] = useState(false);
+  // ── 2FA state ───────────────────────────────────────────────────────────────
+  const [step2fa, setStep2fa]   = useState(false);
+  const [userId2fa, setUid]     = useState('');
+  const [otp2fa, setOtp2fa]     = useState('');
+  const [masked2fa, setMasked]  = useState('');
+  const [demo2fa, setDemo2fa]   = useState('');
+  const [loading2fa, setL2fa]   = useState(false);
 
-  // Fayda OTP flow state
-  const [faydaStep, setFaydaStep] = useState(1); // 1=enter FIN, 2=enter OTP
-  const [faydaOtp, setFaydaOtp] = useState('');
-  const [faydaMaskedPhone, setFaydaMaskedPhone] = useState('');
-  const [faydaDemoOtp, setFaydaDemoOtp] = useState('');
-  const [faydaOtpLoading, setFaydaOtpLoading] = useState(false);
+  // ── Fayda state ─────────────────────────────────────────────────────────────
+  const [fin, setFin]           = useState('1985-7821-4923');
+  const [faydaStep, setFStep]   = useState(1);            // 1=FIN, 2=OTP
+  const [faydaOtp, setFOtp]     = useState('');
+  const [faydaMasked, setFMask] = useState('');
+  const [faydaDemo, setFDemo]   = useState('');
+  const [faydaLoad, setFLoad]   = useState(false);
 
-  // ── 2FA Step-Up State ───────────────────────────────────────────────
-  const [twoFaStep, setTwoFaStep] = useState(false);     // true = show 2FA OTP screen
-  const [twoFaUserId, setTwoFaUserId] = useState('');
-  const [twoFaOtp, setTwoFaOtp]     = useState('');
-  const [twoFaMasked, setTwoFaMasked] = useState('');
-  const [twoFaDemo, setTwoFaDemo]   = useState('');
-  const [twoFaLoading, setTwoFaLoading] = useState(false);
-  // ────────────────────────────────────────────────────────────────────
+  // ── Forgot password state ───────────────────────────────────────────────────
+  const [showForgot, setShowForgot] = useState(false);
+  const [fpStep, setFpStep]     = useState(1);
+  const [fpId, setFpId]         = useState('');
+  const [fpOtp, setFpOtp]       = useState('');
+  const [fpDemoOtp, setFpDemo]  = useState('');
+  const [fpMasked, setFpMasked] = useState('');
+  const [fpPw, setFpPw]         = useState('');
+  const [fpPw2, setFpPw2]       = useState('');
+  const [fpLoad, setFpLoad]     = useState(false);
+  const [fpErr, setFpErr]       = useState('');
+  const [fpOk, setFpOk]         = useState('');
+  const [showFpPw, setShowFpPw] = useState(false);
 
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-
-  // Forgot Password State & Handlers
-  const [showForgotModal, setShowForgotModal] = useState(false);
-  const [forgotStep, setForgotStep] = useState(1);
-  const [forgotIdentifier, setForgotIdentifier] = useState('dr_abebe');
-  const [forgotChannel, setForgotChannel] = useState('SMS');
-  const [forgotMaskedPhone, setForgotMaskedPhone] = useState('');
-  const [forgotOtp, setForgotOtp] = useState('');
-  const [demoOtp, setDemoOtp] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [forgotLoading, setForgotLoading] = useState(false);
-  const [forgotError, setForgotError] = useState('');
-  const [forgotSuccess, setForgotSuccess] = useState('');
-
-  // Compute active facilities list with built-in fallback
-  const activeFacilities = (facilities && facilities.length > 0) ? facilities : DEFAULT_ETHIOPIAN_FACILITIES;
-
-  // Default facility initialization
-  useEffect(() => {
-    if (activeFacilities.length > 0 && !selectedFacilityId) {
-      setSelectedFacilityId(activeFacilities[0].id);
-    }
-  }, [activeFacilities]);
-
-  const selectedFacility = activeFacilities.find(f => f.id === selectedFacilityId) || activeFacilities[0];
-
-  const facilityRoles = getRolesForFacility(selectedFacilityId, selectedFacility?.name);
-
-  // When facility changes, auto-select the first clinical role for that facility
-  const handleFacilityChange = (facId) => {
-    setSelectedFacilityId(facId);
-    const targetFac = activeFacilities.find(f => f.id === facId);
-    const roles = getRolesForFacility(facId, targetFac?.name);
-    if (roles.length > 0) {
-      setSelectedRoleTitle(roles[0].roleTitle);
-      setUsername(roles[0].username);
-      setPassword('demo123');
-    }
-  };
-
-  const selectHospitalRole = (roleItem) => {
-    setSelectedRoleTitle(roleItem.roleTitle);
-    setUsername(roleItem.username);
-    setPassword('demo123');
-  };
-
-  const handleStandardLogin = async (e) => {
-    if (e) e.preventDefault();
-    setErrorMsg('');
-    setLoading(true);
-
+  // ── Handlers ────────────────────────────────────────────────────────────────
+  const handleLogin = async e => {
+    e?.preventDefault();
+    setError(''); setLoading(true);
     try {
-      const res = await apiFetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username,
-          password,
-          facility_id: selectedFacilityId
-        })
+      const res  = await apiFetch('/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, facility_id: facilityId })
       });
-
       const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Authentication failed. Please verify credentials.');
-      } else if (data.requires2FA) {
-        // ── 2FA Required: show step-up screen ──────────────────────────
-        setTwoFaStep(true);
-        setTwoFaUserId(data.userId);
-        setTwoFaMasked(data.maskedPhone || '');
-        setTwoFaDemo(data.demoOtp || '');
-        setTwoFaOtp('');
-        setErrorMsg('');
-        // ────────────────────────────────────────────────────────────────
+      if (!res.ok) { setError(data.error || 'Authentication failed.'); }
+      else if (data.requires2FA) {
+        setStep2fa(true); setUid(data.userId);
+        setMasked(data.maskedPhone || ''); setDemo2fa(data.demoOtp || '');
       } else {
         localStorage.setItem('npdms_auth_user', JSON.stringify(data.user));
         if (data.token) localStorage.setItem('npdms_auth_token', data.token);
         onLoginSuccess(data.user);
       }
-    } catch (err) {
-      setErrorMsg('Network error connecting to National Health Spine authentication server.');
-    } finally {
-      setLoading(false);
-    }
+    } catch { setError('Network error. Check connection and retry.'); }
+    finally { setLoading(false); }
   };
 
-  // ── 2FA OTP Submission ──────────────────────────────────────────────
-  const handle2FaVerify = async (e) => {
-    if (e) e.preventDefault();
-    if (!twoFaOtp.trim()) return;
-    setTwoFaLoading(true);
-    setErrorMsg('');
+  const handle2faVerify = async e => {
+    e?.preventDefault();
+    setError(''); setL2fa(true);
     try {
-      const res = await apiFetch('/api/auth/2fa/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: twoFaUserId, otp: twoFaOtp.trim() })
+      const res  = await apiFetch('/api/auth/2fa/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId2fa, otp: otp2fa.trim() })
       });
       const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Invalid verification code. Please try again.');
-      } else {
+      if (!res.ok) { setError(data.error || 'Invalid code.'); }
+      else {
         localStorage.setItem('npdms_auth_user', JSON.stringify(data.user));
         if (data.token) localStorage.setItem('npdms_auth_token', data.token);
         onLoginSuccess(data.user);
       }
-    } catch (err) {
-      setErrorMsg('Network error. Please try again.');
-    } finally {
-      setTwoFaLoading(false);
-    }
+    } catch { setError('Network error.'); }
+    finally { setL2fa(false); }
   };
 
-  const handle2FaResend = async () => {
+  const resend2fa = async () => {
     try {
-      const res = await apiFetch('/api/auth/2fa/resend', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: twoFaUserId })
+      const res  = await apiFetch('/api/auth/2fa/resend', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId2fa })
       });
       const data = await res.json();
-      if (data.success) {
-        setTwoFaDemo(data.demoOtp || '');
-        setErrorMsg('');
-      }
+      if (data.success) { setDemo2fa(data.demoOtp || ''); setError(''); }
     } catch {}
   };
-  // ────────────────────────────────────────────────────────────────────
 
-  const handleFaydaLogin = async (overrideFin, isBiometric = false) => {
-    setErrorMsg('');
-    const finToUse = overrideFin || faydaFin;
-    if (!finToUse.trim()) {
-      setErrorMsg('Please enter a valid 12-digit Fayda FIN.');
-      return;
-    }
-
-    setLoading(true);
+  const faydaSendOtp = async () => {
+    setError(''); setFLoad(true);
     try {
-      const res = await apiFetch('/api/auth/fayda-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fayda_fin: finToUse.trim(),
-          biometric_verified: isBiometric,
-          facility_id: selectedFacilityId
-        })
+      const res  = await apiFetch('/api/auth/fayda-otp/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fayda_fin: fin.trim(), facility_id: facilityId })
       });
-
       const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Fayda ID verification failed.');
-      } else {
+      if (!res.ok) { setError(data.error || 'Failed to send OTP.'); }
+      else { setFMask(data.maskedPhone || ''); setFDemo(data.demoOtp || ''); setFStep(2); setFOtp(''); }
+    } catch { setError('Network error.'); }
+    finally { setFLoad(false); }
+  };
+
+  const faydaVerifyOtp = async () => {
+    setError(''); setLoading(true);
+    try {
+      const res  = await apiFetch('/api/auth/fayda-otp/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fayda_fin: fin.trim(), otp: faydaOtp.trim(), facility_id: facilityId, biometric_verified: false })
+      });
+      const data = await res.json();
+      if (!res.ok) { setError(data.error || 'OTP verification failed.'); }
+      else {
         localStorage.setItem('npdms_auth_user', JSON.stringify(data.user));
         if (data.token) localStorage.setItem('npdms_auth_token', data.token);
         onLoginSuccess(data.user);
       }
-    } catch (err) {
-      setErrorMsg('Failed to connect to Fayda National Identity provider.');
-    } finally {
-      setLoading(false);
-    }
+    } catch { setError('Network error.'); }
+    finally { setLoading(false); }
   };
 
-  const handleSimulateBiometric = (fin) => {
-    setBiometricScanning(true);
-    setErrorMsg('');
-    setTimeout(() => {
-      setBiometricScanning(false);
-      setBiometricSuccess(true);
-      setTimeout(() => {
-        handleFaydaLogin(fin, true);
-      }, 500);
-    }, 1200);
-  };
-
-  // ── Fayda OTP Step 1: Send OTP to registered phone
-  const handleFaydaSendOtp = async () => {
-    setErrorMsg('');
-    if (!faydaFin.trim()) {
-      setErrorMsg('Please enter your 12-digit Fayda National ID (FIN).');
-      return;
-    }
-    setFaydaOtpLoading(true);
+  const fpRequestOtp = async e => {
+    e?.preventDefault();
+    setFpErr(''); setFpLoad(true);
     try {
-      const res = await apiFetch('/api/auth/fayda-otp/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fayda_fin: faydaFin.trim(), facility_id: selectedFacilityId })
+      const res  = await apiFetch('/api/auth/forgot-password/request-otp', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: fpId.trim() })
       });
       const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Failed to send OTP. Try again.');
-      } else {
-        setFaydaMaskedPhone(data.maskedPhone || '+251 ••• ••••');
-        setFaydaDemoOtp(data.demoOtp || '');
-        setFaydaStep(2);
-        setFaydaOtp('');
-      }
-    } catch {
-      setErrorMsg('Network error connecting to Fayda identity service.');
-    } finally {
-      setFaydaOtpLoading(false);
-    }
+      if (!res.ok) { setFpErr(data.error || 'Account not found.'); }
+      else { setFpMasked(data.maskedPhone || ''); setFpDemo(data.demoOtp || ''); setFpStep(2); }
+    } catch { setFpErr('Network error.'); }
+    finally { setFpLoad(false); }
   };
 
-  // ── Fayda OTP Step 2: Verify OTP and login
-  const handleFaydaVerifyOtp = async () => {
-    setErrorMsg('');
-    if (!faydaOtp.trim() || faydaOtp.length < 6) {
-      setErrorMsg('Please enter the 6-digit OTP sent to your phone.');
-      return;
-    }
-    setLoading(true);
+  const fpReset = async e => {
+    e?.preventDefault();
+    setFpErr('');
+    if (fpPw.length < 6) { setFpErr('Password must be at least 6 characters.'); return; }
+    if (fpPw !== fpPw2) { setFpErr('Passwords do not match.'); return; }
+    setFpLoad(true);
     try {
-      const res = await apiFetch('/api/auth/fayda-otp/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fayda_fin: faydaFin.trim(),
-          otp: faydaOtp.trim(),
-          facility_id: selectedFacilityId,
-          biometric_verified: false
-        })
+      const res  = await apiFetch('/api/auth/forgot-password/reset', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: fpId.trim(), otp: fpOtp.trim(), new_password: fpPw })
       });
       const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'OTP verification failed.');
-      } else {
-        localStorage.setItem('npdms_auth_user', JSON.stringify(data.user));
-        if (data.token) localStorage.setItem('npdms_auth_token', data.token);
-        onLoginSuccess(data.user);
-      }
-    } catch {
-      setErrorMsg('Network error verifying OTP.');
-    } finally {
-      setLoading(false);
-    }
+      if (!res.ok) { setFpErr(data.error || 'Reset failed.'); }
+      else { setFpOk(data.message || 'Password reset successfully!'); setFpStep(3); setPassword(fpPw); setUsername(fpId.trim()); }
+    } catch { setFpErr('Network error.'); }
+    finally { setFpLoad(false); }
   };
 
-  const handleRequestResetOtp = async (e) => {
-    if (e) e.preventDefault();
-    setForgotError('');
-    setForgotLoading(true);
+  const resetForgot = () => { setShowForgot(false); setFpStep(1); setFpId(''); setFpOtp(''); setFpPw(''); setFpPw2(''); setFpErr(''); setFpOk(''); };
 
-    try {
-      const res = await apiFetch('/api/auth/forgot-password/request-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: forgotIdentifier })
-      });
-      const data = await res.json();
-
-      if (!res.ok) {
-        setForgotError(data.error || 'Failed to locate user account.');
-      } else {
-        setForgotMaskedPhone(data.maskedPhone || '+251 91 ••• 4567');
-        setDemoOtp(data.demoOtp || '123456');
-        setForgotStep(2);
-      }
-    } catch (err) {
-      setForgotError('Network error connecting to recovery service.');
-    } finally {
-      setForgotLoading(false);
-    }
-  };
-
-  const handleConfirmReset = async (e) => {
-    if (e) e.preventDefault();
-    setForgotError('');
-
-    if (newPassword.length < 6) {
-      setForgotError('New password must be at least 6 characters long.');
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setForgotError('Passwords do not match. Please re-enter.');
-      return;
-    }
-
-    setForgotLoading(true);
-    try {
-      const res = await apiFetch('/api/auth/forgot-password/reset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identifier: forgotIdentifier,
-          otp: forgotOtp,
-          new_password: newPassword
-        })
-      });
-      const data = await res.json();
-
-      if (!res.ok) {
-        setForgotError(data.error || 'Password reset failed.');
-      } else {
-        setForgotSuccess(data.message);
-        setForgotStep(3);
-        setPassword(newPassword);
-        setUsername(forgotIdentifier);
-      }
-    } catch (err) {
-      setForgotError('Network error while resetting password.');
-    } finally {
-      setForgotLoading(false);
-    }
-  };
-
+  // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen relative text-slate-100 flex flex-col justify-between font-sans selection:bg-sky-500 selection:text-white overflow-hidden">
+    <div className="min-h-screen flex font-sans text-slate-100 overflow-hidden relative bg-[#07101f]">
 
-      {/* ═══════════════════════════════════════════════════════════
-          DECORATIVE BACKGROUND SYSTEM
-      ═══════════════════════════════════════════════════════════ */}
-
-      {/* Base deep gradient */}
-      <div className="fixed inset-0 bg-gradient-to-br from-[#020817] via-[#0a0f1f] to-[#060d1f] z-0" />
-
-      {/* Animated gradient orbs */}
-      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-        {/* Primary orb — top-left teal/sky */}
-        <div
-          className="absolute -top-40 -left-40 w-[600px] h-[600px] rounded-full opacity-25"
-          style={{
-            background: 'radial-gradient(circle, #0ea5e9 0%, #0284c7 30%, transparent 70%)',
-            animation: 'orb1 18s ease-in-out infinite alternate',
-          }}
-        />
-        {/* Secondary orb — bottom-right indigo */}
-        <div
-          className="absolute -bottom-60 -right-40 w-[700px] h-[700px] rounded-full opacity-20"
-          style={{
-            background: 'radial-gradient(circle, #6366f1 0%, #4338ca 30%, transparent 70%)',
-            animation: 'orb2 22s ease-in-out infinite alternate',
-          }}
-        />
-        {/* Accent orb — mid emerald */}
-        <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full opacity-10"
-          style={{
-            background: 'radial-gradient(circle, #10b981 0%, #059669 30%, transparent 70%)',
-            animation: 'orb3 26s ease-in-out infinite alternate-reverse',
-          }}
-        />
-        {/* Top-right rose accent */}
-        <div
-          className="absolute -top-20 right-1/4 w-[400px] h-[400px] rounded-full opacity-10"
-          style={{
-            background: 'radial-gradient(circle, #f43f5e 0%, #be123c 30%, transparent 70%)',
-            animation: 'orb2 20s ease-in-out infinite alternate',
-          }}
-        />
+      {/* ── Background ─────────────────────────────────────────────────────── */}
+      <div className="fixed inset-0 bg-gradient-to-br from-[#020c1b] via-[#071428] to-[#030b18] z-0" />
+      {/* Orbs */}
+      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
+        <div className="absolute -top-32 -left-32 w-[500px] h-[500px] rounded-full opacity-20"
+          style={{ background: 'radial-gradient(circle, #0ea5e9, transparent 70%)', animation: 'orb1 18s ease-in-out infinite alternate' }} />
+        <div className="absolute -bottom-48 -right-32 w-[600px] h-[600px] rounded-full opacity-15"
+          style={{ background: 'radial-gradient(circle, #6366f1, transparent 70%)', animation: 'orb2 22s ease-in-out infinite alternate' }} />
+        <div className="absolute top-1/2 left-1/3 w-[400px] h-[400px] rounded-full opacity-10"
+          style={{ background: 'radial-gradient(circle, #10b981, transparent 70%)', animation: 'orb3 26s ease-in-out infinite alternate-reverse' }} />
       </div>
+      {/* Dot grid */}
+      <div className="fixed inset-0 z-0 opacity-[0.06] pointer-events-none"
+        style={{ backgroundImage: 'radial-gradient(circle, #60a5fa 1px, transparent 1px)', backgroundSize: '36px 36px' }} />
+      <div className="fixed inset-0 z-0"><HealthTechBg variant="dark" /></div>
 
-      {/* Dot-grid mesh overlay */}
-      <div
-        className="fixed inset-0 z-0 opacity-[0.07] pointer-events-none"
-        style={{
-          backgroundImage: 'radial-gradient(circle, #60a5fa 1px, transparent 1px)',
-          backgroundSize: '36px 36px',
-        }}
-      />
-
-      {/* Thin diagonal scan lines */}
-      <div
-        className="fixed inset-0 z-0 opacity-[0.04] pointer-events-none"
-        style={{
-          backgroundImage: 'repeating-linear-gradient(135deg, #94a3b8 0px, transparent 1px, transparent 60px, #94a3b8 61px)',
-        }}
-      />
-
-      {/* Health-tech decorative icons — DNA, heartbeat, stethoscope, brain, etc. */}
-      <div className="fixed inset-0 z-0">
-        <HealthTechBg variant="dark" />
-      </div>
-
-      {/* Top-center soft spotlight beam */}
-      <div
-        className="fixed top-0 left-1/2 -translate-x-1/2 w-[800px] h-[500px] z-0 pointer-events-none opacity-20"
-        style={{
-          background: 'conic-gradient(from 265deg at 50% -10%, transparent 20%, #0ea5e9 50%, transparent 80%)',
-          filter: 'blur(80px)',
-        }}
-      />
-
-      {/* Bottom fade vignette */}
-      <div
-        className="fixed bottom-0 inset-x-0 h-48 z-0 pointer-events-none"
-        style={{
-          background: 'linear-gradient(to top, rgba(2,8,23,0.9) 0%, transparent 100%)',
-        }}
-      />
-
-      {/* Keyframe animation definitions */}
       <style>{`
-        @keyframes orb1 {
-          0%   { transform: translate(0,0) scale(1); }
-          50%  { transform: translate(80px, 60px) scale(1.12); }
-          100% { transform: translate(40px, 100px) scale(0.95); }
-        }
-        @keyframes orb2 {
-          0%   { transform: translate(0,0) scale(1); }
-          50%  { transform: translate(-60px, -80px) scale(1.08); }
-          100% { transform: translate(-100px, -40px) scale(1.15); }
-        }
-        @keyframes orb3 {
-          0%   { transform: translate(-50%,-50%) scale(1); }
-          50%  { transform: translate(-45%,-55%) scale(1.1); }
-          100% { transform: translate(-55%,-45%) scale(0.9); }
-        }
-        @keyframes floatIcon {
-          0%   { transform: translateY(0px) rotate(0deg); }
-          50%  { transform: translateY(-18px) rotate(8deg); }
-          100% { transform: translateY(6px) rotate(-6deg); }
-        }
+        @keyframes orb1 { from { transform: translate(0,0) scale(1); } to { transform: translate(60px,80px) scale(1.1); } }
+        @keyframes orb2 { from { transform: translate(0,0) scale(1); } to { transform: translate(-50px,-70px) scale(1.08); } }
+        @keyframes orb3 { from { transform: translate(0,0) scale(1); } to { transform: translate(40px,-50px) scale(0.92); } }
       `}</style>
 
-      {/* All page content sits above bg layers */}
-      <div className="relative z-10 flex flex-col min-h-screen justify-between">
-
-      {/* 1. TOP BRANDING BAR */}
-      <header className="px-6 py-4 border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-md flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {/* Ethiopian Emblem Crest */}
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-sky-600 via-indigo-600 to-emerald-500 p-0.5 shadow-lg flex items-center justify-center">
-            <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center text-amber-400">
-              <svg viewBox="0 0 100 100" className="w-5 h-5 fill-current">
-                <polygon points="50,15 61,38 85,38 66,53 73,77 50,62 27,77 34,53 15,38 39,38" />
-              </svg>
-            </div>
+      {/* ── LEFT HERO PANEL ────────────────────────────────────────────────── */}
+      <div className="hidden lg:flex flex-col justify-between w-[46%] min-h-screen relative z-10 p-10 xl:p-14">
+        {/* Top badge */}
+        <div className="flex items-center gap-2 text-xs text-slate-400 font-medium">
+          <div className="w-5 h-5 rounded-md bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center">
+            <HeartPulse className="w-3 h-3 text-white" />
           </div>
+          <span>Federal Democratic Republic of Ethiopia · Ministry of Health</span>
+        </div>
+
+        {/* Hero text */}
+        <div className="space-y-6">
+          <div className="inline-flex items-center gap-2 bg-sky-500/10 border border-sky-500/20 rounded-full px-3 py-1 text-xs text-sky-400 font-semibold">
+            <div className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+            Unified Health Identity & EHR System
+          </div>
+          <h1 className="text-4xl xl:text-5xl font-black leading-tight text-white">
+            One Patient.<br />One Record.
+            <span className="block text-transparent bg-clip-text bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400 mt-1">
+              Treated Anywhere<br />in Ethiopia.
+            </span>
+          </h1>
+          <p className="text-sm text-slate-400 leading-relaxed max-w-md">
+            Seamless longitudinal medical records anchored to verified Ethiopian Fayda National Digital IDs — synchronizing patient histories, surgeries, allergies, prescriptions, and maternal health across all regional and specialized facilities.
+          </p>
+
+          {/* Stats */}
+          <div className="grid grid-cols-2 gap-3 pt-2">
+            {[
+              { icon: '🏥', val: '20+', label: 'Connected Hospitals' },
+              { icon: '🧬', val: 'Fayda', label: 'Biometric Identity' },
+              { icon: '🤖', val: 'AI-Powered', label: 'Clinical Engine' },
+              { icon: '🔐', val: 'HL7 FHIR R4', label: 'Interoperable' },
+            ].map(s => (
+              <div key={s.label} className="flex items-center gap-3 bg-white/4 border border-white/8 rounded-xl p-3">
+                <span className="text-xl">{s.icon}</span>
+                <div>
+                  <div className="text-sm font-bold text-white">{s.val}</div>
+                  <div className="text-[11px] text-slate-500">{s.label}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Footer credit */}
+        <div className="text-[11px] text-slate-600 space-y-1">
+          <div>NPDMS Ethiopia © {new Date().getFullYear()} · Proclamation No. 1110/2019 · HL7 FHIR R4</div>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="font-black text-sm tracking-tight text-white">NPDMS</span>
-              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                FAYDA ID INTEGRATED
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 font-medium leading-none">
-              Federal Democratic Republic of Ethiopia · Ministry of Health
-            </p>
+            🛠 Developed by{' '}
+            <a href="https://my-portfolio-psi-indol-75.vercel.app/" target="_blank" rel="noopener noreferrer"
+              className="text-sky-500 hover:text-sky-400 underline underline-offset-2 transition">
+              Worku Fikadu
+            </a>
           </div>
         </div>
+      </div>
 
-        {/* Live Spine Pill & Language */}
-        <div className="flex items-center gap-3">
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/60 border border-emerald-500/40 text-[11px] font-bold text-emerald-300">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-            <span>National Health Spine Online</span>
-          </div>
+      {/* ── RIGHT FORM PANEL ───────────────────────────────────────────────── */}
+      <div className="flex-1 flex flex-col items-center justify-center relative z-10 p-4 sm:p-8 min-h-screen">
 
-          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-0.5 text-xs font-semibold">
-            <button
-              onClick={() => setLang && setLang('en')}
-              className={`px-2 py-0.5 rounded-lg transition ${
-                lang === 'en' ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              EN
-            </button>
-            <button
-              onClick={() => setLang && setLang('om')}
-              className={`px-2 py-0.5 rounded-lg transition ${
-                lang === 'om' ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              OM
-            </button>
-            <button
-              onClick={() => setLang && setLang('am')}
-              className={`px-2 py-0.5 rounded-lg transition ${
-                lang === 'am' ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              አማ
-            </button>
+        {/* Mobile logo */}
+        <div className="lg:hidden mb-6 text-center space-y-1">
+          <div className="inline-flex items-center gap-2">
+            <HeartPulse className="w-6 h-6 text-sky-400" />
+            <span className="text-lg font-black text-white">NPDMS Ethiopia</span>
           </div>
+          <p className="text-xs text-slate-500">Ministry of Health · National Patient Data System</p>
         </div>
-      </header>
 
-      {/* 2. MAIN CENTER HERO & LOGIN FORM */}
-      <main className="flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-10">
-        <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          
-          {/* LEFT COLUMN: HERO INFORMATION & SYSTEM ARCHITECTURE */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-bold">
-                <ShieldCheck className="w-4 h-4 text-sky-400" />
-                <span>Unified Health Identity & EHR System</span>
-              </div>
-              <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight leading-tight">
-                One Patient, One Record. <br />
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 via-indigo-300 to-emerald-400">
-                  Treated Anywhere in Ethiopia.
-                </span>
-              </h1>
-              <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
-                Seamless longitudinal medical records anchored to verified Ethiopian Fayda National Digital IDs. 
-                Synchronizes patient histories, surgeries, allergies, prescriptions, and maternal health across all regional and specialized facilities.
-              </p>
-            </div>
+        <div className="w-full max-w-md">
+          {/* ── Card ─────────────────────────────────────────────────────── */}
+          <div className="bg-slate-900/80 backdrop-blur-xl border border-slate-700/60 rounded-2xl p-6 sm:p-8 shadow-2xl">
 
-            {/* Feature Highlights Grid */}
-            <div className="grid grid-cols-2 gap-3 pt-2 text-xs">
-              <div className="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-1">
-                <div className="flex items-center gap-2 text-sky-400 font-bold">
-                  <Fingerprint className="w-4 h-4" />
-                  <span>Fayda Biometrics</span>
-                </div>
-                <p className="text-[11px] text-slate-400">MOSIP-certified biometric patient and practitioner identity</p>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-1">
-                <div className="flex items-center gap-2 text-emerald-400 font-bold">
-                  <Hospital className="w-4 h-4" />
-                  <span>20 Connected Hospitals</span>
-                </div>
-                <p className="text-[11px] text-slate-400">JMC, Tikur Anbessa, Shenen Gibe, Agaro & regional centers</p>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-1">
-                <div className="flex items-center gap-2 text-indigo-400 font-bold">
-                  <Sparkles className="w-4 h-4" />
-                  <span>Clinical AI Engine</span>
-                </div>
-                <p className="text-[11px] text-slate-400">AI differential diagnosis, SOAP summarizer & drug sentinel</p>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-1">
-                <div className="flex items-center gap-2 text-rose-400 font-bold">
-                  <HeartPulse className="w-4 h-4" />
-                  <span>Emergency Grid</span>
-                </div>
-                <p className="text-[11px] text-slate-400">Cold-chain blood bank network & OTP cross-hospital access</p>
-              </div>
-            </div>
-
-            {/* Hospital-First Instructions Card */}
-            <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800/80 text-xs space-y-1.5">
-              <div className="font-bold text-sky-400 flex items-center gap-2">
-                <Building2 className="w-4 h-4" />
-                <span>Hospital-Based Authentication</span>
-              </div>
-              <p className="text-[11px] text-slate-300">
-                To sign in, select your assigned healthcare institution on the right. 
-                The system will automatically load the active clinical departments and professional roles registered at that facility.
-              </p>
-            </div>
-          </div>
-
-          {/* RIGHT COLUMN: HOSPITAL-FIRST LOGIN CARD */}
-          <div className="lg:col-span-7">
-            <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-xl space-y-5">
-              
-              {/* Card Header & Mode Switcher */}
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h2 className="text-lg font-black text-white">Healthcare Portal Login</h2>
-                    <p className="text-xs text-slate-400">Select health facility & clinical department role</p>
+            {/* ════════════ STEP: 2FA OTP ════════════ */}
+            {step2fa ? (
+              <div className="space-y-5">
+                <div className="text-center space-y-1">
+                  <div className="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center mx-auto mb-3">
+                    <Phone className="w-6 h-6 text-sky-400" />
                   </div>
-                  <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400">
-                    <Lock className="w-4 h-4" />
-                  </div>
+                  <h2 className="text-lg font-bold text-white">Two-Factor Verification</h2>
+                  <p className="text-xs text-slate-400">Code sent to <span className="text-slate-200 font-mono">{masked2fa}</span></p>
                 </div>
-
-                {/* Authentication Method Tabs */}
-                <div className="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-2xl border border-slate-800/80 text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setAuthMode('CREDENTIALS')}
-                    className={`py-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                      authMode === 'CREDENTIALS'
-                        ? 'bg-sky-600 text-white shadow-md'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Building2 className="w-3.5 h-3.5" />
-                    <span>Hospital Staff Sign In</span>
+                <DemoBox label="Code" value={demo2fa} />
+                <OtpInput value={otp2fa} onChange={setOtp2fa} />
+                <ErrorBox msg={error} />
+                <PrimaryBtn loading={loading2fa} onClick={handle2faVerify}>
+                  <CheckCircle2 className="w-4 h-4" /> Verify & Sign In
+                </PrimaryBtn>
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <button onClick={() => { setStep2fa(false); setError(''); }} className="hover:text-slate-300 transition flex items-center gap-1 cursor-pointer">
+                    <ArrowLeft className="w-3 h-3" /> Back
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setAuthMode('FAYDA')}
-                    className={`py-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                      authMode === 'FAYDA'
-                        ? 'bg-indigo-600 text-white shadow-md'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Fingerprint className="w-3.5 h-3.5" />
-                    <span>Fayda ID / Biometric</span>
+                  <button onClick={resend2fa} className="hover:text-sky-400 transition flex items-center gap-1 cursor-pointer">
+                    <RefreshCw className="w-3 h-3" /> Resend code
                   </button>
                 </div>
               </div>
 
-              {/* ERROR ALERT */}
-              {errorMsg && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2 animate-in fade-in">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span>{errorMsg}</span>
+            ) : (
+              <>
+                {/* ── Tabs ─────────────────────────────────────────────── */}
+                <div className="flex bg-slate-800/60 rounded-xl p-1 mb-6 gap-1">
+                  {[
+                    { id: 'staff', label: '🏥 Staff Login' },
+                    { id: 'fayda', label: '🪪 Fayda / FIN' },
+                  ].map(t => (
+                    <button
+                      key={t.id}
+                      onClick={() => { setTab(t.id); setError(''); setFStep(1); }}
+                      className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${tab === t.id ? 'bg-sky-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
                 </div>
-              )}
 
-              {/* ── 2FA STEP-UP MODAL / OVERLAY ── */}
-              {twoFaStep && (
-                <div className="bg-slate-900 border-2 border-amber-500/80 rounded-2xl p-5 shadow-2xl space-y-4 animate-in zoom-in-95">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold text-lg">
-                      🛡️
-                    </div>
+                {/* ════════ STAFF LOGIN ════════ */}
+                {tab === 'staff' && (
+                  <form onSubmit={handleLogin} className="space-y-4">
                     <div>
-                      <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                        <span>Two-Factor Authentication (2FA)</span>
-                        <span className="px-2 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-300 font-mono">STEP-UP</span>
-                      </h3>
-                      <p className="text-[11px] text-slate-300">
-                        High-privilege role verified. One-time passcode sent via Ethio Telecom SMS to <span className="font-mono text-white font-bold">{twoFaMasked || '+251 9•• ••••'}</span>.
-                      </p>
-                    </div>
-                  </div>
-
-                  {twoFaDemo && (
-                    <div className="p-2.5 bg-amber-950/40 border border-amber-500/30 rounded-xl text-xs text-amber-300 flex items-center justify-between">
-                      <span>Simulated Telecom SMS OTP:</span>
-                      <button
-                        type="button"
-                        onClick={() => setTwoFaOtp(twoFaDemo)}
-                        className="px-2 py-1 bg-amber-500/20 hover:bg-amber-500/30 font-mono font-bold rounded cursor-pointer text-amber-200"
-                      >
-                        Auto-fill: {twoFaDemo}
-                      </button>
-                    </div>
-                  )}
-
-                  <form onSubmit={handle2FaVerify} className="space-y-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                        Enter 6-Digit Verification Code
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        required
-                        value={twoFaOtp}
-                        onChange={(e) => setTwoFaOtp(e.target.value.replace(/\D/g, ''))}
-                        placeholder="••••••"
-                        className="w-full text-center tracking-[0.5em] py-2.5 bg-slate-950 border border-amber-500/50 rounded-xl text-lg font-mono font-bold text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-                      />
+                      <h2 className="text-lg font-bold text-white">Healthcare Portal Login</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">Sign in with your NPDMS credentials</p>
                     </div>
 
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => { setTwoFaStep(false); setTwoFaOtp(''); }}
-                        className="w-1/3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl transition cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={twoFaLoading || twoFaOtp.length < 6}
-                        className="flex-1 py-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-bold text-xs rounded-xl shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                      >
-                        {twoFaLoading ? 'Verifying...' : 'Verify & Enter Clinical Portal'}
-                      </button>
-                    </div>
-
-                    <div className="text-center pt-1">
-                      <button
-                        type="button"
-                        onClick={handle2FaResend}
-                        className="text-[11px] text-amber-400 hover:underline cursor-pointer"
-                      >
-                        Didn't receive code? Resend SMS OTP
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )}
-
-              {/* TAB 1: HOSPITAL-FIRST CREDENTIALS FORM */}
-              {!twoFaStep && authMode === 'CREDENTIALS' && (
-                <form onSubmit={handleStandardLogin} className="space-y-4">
-                  
-                  {/* 1. SELECT TARGET HEALTH FACILITY (HOSPITAL NAME) */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[11px] font-bold text-slate-300">
-                        1. Select Healthcare Institution (Hospital Name)
-                      </label>
-                      <span className="text-[10px] text-sky-400 font-mono font-bold">
-                        {activeFacilities.length > 0 ? `${activeFacilities.length} Facilities Online` : '20 Hospitals'}
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <Building2 className="w-4 h-4 text-sky-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <select
-                        value={selectedFacilityId}
-                        onChange={(e) => handleFacilityChange(e.target.value)}
-                        className="w-full pl-9 pr-4 py-2.5 bg-slate-950 border border-sky-500/40 rounded-xl text-xs font-bold text-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 cursor-pointer shadow-inner"
-                      >
-                        {activeFacilities.map((fac) => (
-                          <option key={fac.id} value={fac.id} className="bg-slate-900 text-white font-medium">
-                            {fac.name} · ({fac.code}) — {fac.region}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* 2. DYNAMIC CLINICAL DEPARTMENT ROLES LISTED UNDER THE SELECTED HOSPITAL */}
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-[11px] font-bold text-slate-300">
-                        2. Clinical Department & Staff Role at {selectedFacility.name?.split('(')[0]}:
-                      </label>
-                      <span className="text-[10px] text-slate-400">Click to select role</span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto no-scrollbar pr-0.5">
-                      {facilityRoles.map((roleItem) => {
-                        const isSelected = selectedRoleTitle === roleItem.roleTitle;
-                        return (
-                          <button
-                            key={roleItem.roleTitle}
-                            type="button"
-                            onClick={() => selectHospitalRole(roleItem)}
-                            className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex items-center gap-2.5 ${
-                              isSelected
-                                ? 'bg-sky-950/90 border-sky-500 text-white shadow-md ring-2 ring-sky-400/40'
-                                : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700 hover:bg-slate-950'
-                            }`}
-                          >
-                            <span className="text-lg shrink-0">{roleItem.icon}</span>
-                            <div className="min-w-0 flex-1">
-                              <div className="font-bold text-xs text-white truncate">
-                                {roleItem.roleTitle}
-                              </div>
-                              <div className="text-[10px] text-slate-400 truncate">
-                                {roleItem.dept}
-                              </div>
-                            </div>
-                            {isSelected && (
-                              <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 3. CREDENTIALS INPUTS (AUTO-CONFIGURED OR CUSTOM) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                        Professional ID / Username
-                      </label>
+                    {/* Facility */}
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wide">Healthcare Institution</label>
                       <div className="relative">
-                        <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          required
-                          value={username}
-                          onChange={(e) => setUsername(e.target.value)}
-                          placeholder="e.g. clinician.id or username"
-                          className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 font-mono"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <label className="block text-[11px] font-bold text-slate-300">
-                          Password
-                        </label>
-                        <span className="text-[10px] text-slate-500 font-mono">Demo: demo123</span>
-                      </div>
-                      <div className="relative">
-                        <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          required
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="••••••••"
-                          className="w-full pl-9 pr-8 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                        <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                        <select
+                          value={facilityId}
+                          onChange={e => setFacId(e.target.value)}
+                          className="w-full pl-10 pr-8 py-3 bg-slate-800/80 border border-slate-700 rounded-xl text-slate-100 text-sm focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/40 transition appearance-none"
                         >
-                          {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
+                          {allFacilities.map(f => (
+                            <option key={f.id} value={f.id}>{f.name} — {f.region}</option>
+                          ))}
+                        </select>
+                        <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
                       </div>
                     </div>
-                  </div>
 
-                  {/* Forgot Password Link */}
-                  <div className="flex justify-end pt-0.5">
+                    {/* Username */}
+                    <InputField
+                      label="Professional ID / Username"
+                      value={username}
+                      onChange={setUsername}
+                      placeholder="e.g. dr_abebe"
+                      icon={User}
+                      autoFocus
+                    />
+
+                    {/* Password */}
+                    <InputField
+                      label="Password"
+                      type={showPw ? 'text' : 'password'}
+                      value={password}
+                      onChange={setPassword}
+                      placeholder="••••••••"
+                      icon={Lock}
+                      rightEl={
+                        <button type="button" onClick={() => setShowPw(p => !p)} className="text-slate-500 hover:text-slate-300 cursor-pointer transition">
+                          {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      }
+                    />
+
+                    <ErrorBox msg={error} />
+
+                    <PrimaryBtn type="submit" loading={loading}>
+                      Sign In <ArrowRight className="w-4 h-4" />
+                    </PrimaryBtn>
+
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowForgotModal(true);
-                        setForgotStep(1);
-                        setForgotIdentifier(username || 'clinician');
-                        setForgotError('');
-                        setForgotSuccess('');
-                      }}
-                      className="text-[11px] text-sky-400 hover:text-sky-300 font-semibold cursor-pointer transition flex items-center gap-1"
+                      onClick={() => { setShowForgot(true); setFpId(username); setFpStep(1); setFpErr(''); setFpOk(''); }}
+                      className="w-full text-center text-xs text-slate-500 hover:text-sky-400 transition cursor-pointer pt-1"
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Forgot password?</span>
+                      Forgot password?
                     </button>
-                  </div>
+                  </form>
+                )}
 
-                  {/* Submit Button */}
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-2.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    {loading ? (
-                      <span>Connecting to {selectedFacility.name?.split('(')[0]}...</span>
-                    ) : (
+                {/* ════════ FAYDA / FIN LOGIN ════════ */}
+                {tab === 'fayda' && (
+                  <div className="space-y-4">
+                    <div>
+                      <h2 className="text-lg font-bold text-white">Fayda National ID Login</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {faydaStep === 1 ? 'Enter your 12-digit Fayda National ID (FIN)' : `OTP sent to ${faydaMasked}`}
+                      </p>
+                    </div>
+
+                    {/* Facility for Fayda too */}
+                    <div className="relative">
+                      <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                      <select
+                        value={facilityId}
+                        onChange={e => setFacId(e.target.value)}
+                        className="w-full pl-10 pr-8 py-3 bg-slate-800/80 border border-slate-700 rounded-xl text-slate-100 text-sm focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/40 transition appearance-none"
+                      >
+                        {allFacilities.map(f => (
+                          <option key={f.id} value={f.id}>{f.name} — {f.region}</option>
+                        ))}
+                      </select>
+                      <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                    </div>
+
+                    {faydaStep === 1 && (
                       <>
-                        <span>Sign In as {selectedRoleTitle.split('/')[0]}</span>
-                        <ArrowRight className="w-4 h-4" />
+                        <InputField
+                          label="Fayda FIN"
+                          value={fin}
+                          onChange={setFin}
+                          placeholder="e.g. 1985-7821-4923"
+                          icon={Fingerprint}
+                          autoFocus
+                        />
+                        <ErrorBox msg={error} />
+                        <PrimaryBtn loading={faydaLoad} onClick={faydaSendOtp}>
+                          <Phone className="w-4 h-4" /> Send OTP to Phone
+                        </PrimaryBtn>
                       </>
                     )}
-                  </button>
-                </form>
-              )}
 
-              {/* TAB 2: FAYDA NATIONAL ID + OTP AUTH */}
-              {authMode === 'FAYDA' && (
-                <div className="space-y-4">
-
-                  {/* Assigned Healthcare Facility */}
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                      Assigned Healthcare Facility
-                    </label>
-                    <select
-                      value={selectedFacilityId}
-                      onChange={(e) => handleFacilityChange(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-semibold text-white focus:outline-none"
-                    >
-                      {activeFacilities.map((fac) => (
-                        <option key={fac.id} value={fac.id} className="bg-slate-900 text-white">
-                          {fac.name} ({fac.code})
-                        </option>
-                      ))}
-                    </select>
+                    {faydaStep === 2 && (
+                      <>
+                        <DemoBox label="OTP" value={faydaDemo} />
+                        <OtpInput value={faydaOtp} onChange={setFOtp} />
+                        <ErrorBox msg={error} />
+                        <PrimaryBtn loading={loading} onClick={faydaVerifyOtp}>
+                          <CheckCircle2 className="w-4 h-4" /> Verify & Sign In
+                        </PrimaryBtn>
+                        <button onClick={() => { setFStep(1); setError(''); }} className="w-full text-xs text-center text-slate-500 hover:text-slate-300 cursor-pointer flex items-center justify-center gap-1 transition">
+                          <ArrowLeft className="w-3 h-3" /> Change FIN
+                        </button>
+                      </>
+                    )}
                   </div>
-
-                  {/* ── STEP 1: Enter FIN ── */}
-                  {faydaStep === 1 && (
-                    <div className="space-y-4">
-                      {/* FIN Input */}
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-300 mb-1 flex items-center gap-1.5">
-                          <QrCode className="w-3.5 h-3.5 text-indigo-400" />
-                          Fayda National Digital ID (FIN / FAN)
-                        </label>
-                        <div className="relative">
-                          <QrCode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={faydaFin}
-                            onChange={(e) => setFaydaFin(e.target.value)}
-                            placeholder="e.g. 1985-7821-4923"
-                            className="w-full pl-9 pr-4 py-2.5 bg-slate-950 border border-indigo-500/30 rounded-xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                          />
-                        </div>
-                        <p className="text-[10px] text-slate-500 mt-1">
-                          Your 12-digit Fayda National ID registered with the FDRE National ID Program
-                        </p>
-                      </div>
-
-                      {/* Send OTP button */}
-                      <button
-                        type="button"
-                        disabled={faydaOtpLoading || !faydaFin.trim()}
-                        onClick={handleFaydaSendOtp}
-                        className="w-full py-2.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-bold text-xs rounded-xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-                      >
-                        {faydaOtpLoading ? (
-                          <span className="animate-pulse">Sending OTP via Ethio Telecom...</span>
-                        ) : (
-                          <>
-                            <span>📱 Send OTP to Registered Phone</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </>
-                        )}
-                      </button>
-
-                      {/* Divider */}
-                      <div className="relative flex items-center gap-2">
-                        <div className="flex-1 h-px bg-slate-800" />
-                        <span className="text-[10px] text-slate-500 font-semibold">OR</span>
-                        <div className="flex-1 h-px bg-slate-800" />
-                      </div>
-
-                      {/* Biometric Scanner */}
-                      <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800/80 space-y-3 text-center">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-slate-300 flex items-center gap-1.5">
-                            <Fingerprint className="w-4 h-4 text-indigo-400" />
-                            MOSIP Fayda Biometric Scanner
-                          </span>
-                          <span className={`text-[10px] font-bold uppercase ${biometricScanning ? 'text-amber-400 animate-pulse' : biometricSuccess ? 'text-emerald-400' : 'text-slate-500'}`}>
-                            {biometricScanning ? 'Verifying Minutiae...' : biometricSuccess ? 'Matched 99.8%' : 'Scanner Ready'}
-                          </span>
-                        </div>
-
-                        <div className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center transition-all ${
-                          biometricScanning
-                            ? 'bg-amber-500/20 text-amber-400 ring-4 ring-amber-400/40 animate-pulse'
-                            : biometricSuccess
-                            ? 'bg-emerald-500/20 text-emerald-400 ring-4 ring-emerald-400/40'
-                            : 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
-                        }`}>
-                          <Fingerprint className={`w-9 h-9 ${biometricScanning ? 'animate-bounce' : ''}`} />
-                        </div>
-
-                        <div className="space-y-1">
-                          <div className="text-xs font-bold text-white">
-                            {biometricScanning ? 'Reading Right Index Finger...' : biometricSuccess ? 'Practitioner Identity Verified!' : 'Touch Fingerprint Sensor to Sign In'}
-                          </div>
-                          <p className="text-[10px] text-slate-400">
-                            Cryptographically matches biometric token with National ID Division
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={biometricScanning || loading}
-                          onClick={() => handleSimulateBiometric(faydaFin || '1985-7821-4923')}
-                          className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl transition cursor-pointer disabled:opacity-50"
-                        >
-                          {biometricScanning ? 'Scanning...' : '👆 Authenticate Practitioner Biometric Thumbprint'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ── STEP 2: Enter OTP ── */}
-                  {faydaStep === 2 && (
-                    <div className="space-y-4">
-
-                      {/* OTP sent notice */}
-                      <div className="p-4 rounded-2xl bg-indigo-950/60 border border-indigo-500/30 space-y-1.5">
-                        <div className="flex items-center gap-2 text-indigo-300 font-bold text-xs">
-                          <span>📱</span>
-                          <span>OTP Sent via Ethio Telecom SMS</span>
-                        </div>
-                        <p className="text-[11px] text-slate-300">
-                          A 6-digit code has been sent to <span className="font-mono font-bold text-white">{faydaMaskedPhone}</span> linked to your Fayda FIN.
-                        </p>
-                        <p className="text-[10px] text-slate-500">Valid for 10 minutes · Do not share this code</p>
-                        {faydaDemoOtp && (
-                          <div className="mt-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center gap-2">
-                            <span className="text-amber-300 text-[10px] font-bold">🔔 DEMO OTP:</span>
-                            <span className="font-mono font-black text-amber-200 text-sm tracking-widest">{faydaDemoOtp}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* OTP input */}
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                          Enter 6-Digit OTP
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={faydaOtp}
-                          onChange={(e) => setFaydaOtp(e.target.value.replace(/\D/g, ''))}
-                          placeholder="• • • • • •"
-                          className="w-full px-4 py-3 bg-slate-950 border border-indigo-500/40 rounded-xl text-center text-2xl font-mono font-black text-white tracking-[0.5em] placeholder-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                        />
-                      </div>
-
-                      {/* Verify button */}
-                      <button
-                        type="button"
-                        disabled={loading || faydaOtp.length < 6}
-                        onClick={handleFaydaVerifyOtp}
-                        className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs rounded-xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-                      >
-                        {loading ? (
-                          <span className="animate-pulse">Verifying with Fayda Registry...</span>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Verify OTP & Sign In</span>
-                          </>
-                        )}
-                      </button>
-
-                      {/* Resend / Back */}
-                      <div className="flex items-center justify-between text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => { setFaydaStep(1); setFaydaOtp(''); setErrorMsg(''); }}
-                          className="text-slate-400 hover:text-slate-200 flex items-center gap-1 cursor-pointer transition"
-                        >
-                          <RotateCcw className="w-3 h-3" /> Back / Change FIN
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleFaydaSendOtp}
-                          disabled={faydaOtpLoading}
-                          className="text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer transition disabled:opacity-50"
-                        >
-                          {faydaOtpLoading ? 'Resending...' : 'Resend OTP'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                </div>
-              )}
-            </div>
+                )}
+              </>
+            )}
           </div>
-        </div>
-      </main>
 
-      {/* 3. FOOTER */}
-      <footer className="px-6 py-4 border-t border-slate-800/80 bg-slate-950/60 backdrop-blur-md flex flex-col items-center gap-2 text-xs text-slate-500">
-        <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-emerald-500" />
-            <span>FDRE Ministry of Health (MOH) · National Health Information Network (NHIN)</span>
-          </div>
-          <div className="flex items-center gap-4 text-[11px]">
-            <span>Proclamation No. 1110/2019</span>
-            <span>HL7 FHIR R4 Compliant</span>
-            <span>Fayda MOSIP v1.2</span>
-          </div>
+          {/* Mobile developer credit */}
+          <p className="lg:hidden text-center text-[11px] text-slate-600 mt-4">
+            🛠 Developed by{' '}
+            <a href="https://my-portfolio-psi-indol-75.vercel.app/" target="_blank" rel="noopener noreferrer"
+              className="text-sky-500 hover:text-sky-400 underline underline-offset-2">
+              Worku Fikadu
+            </a>
+            {' '}· NPDMS Ethiopia © {new Date().getFullYear()}
+          </p>
         </div>
-        {/* Developer Credit */}
-        <div className="flex items-center gap-1.5 text-[11px] text-slate-600 border-t border-slate-800/60 w-full pt-2 justify-center">
-          <span>🛠 Designed &amp; Developed by</span>
-          <a
-            href="https://my-portfolio-psi-indol-75.vercel.app/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-semibold text-sky-400 hover:text-sky-300 underline underline-offset-2 transition-colors"
-          >
-            Worku Fikadu
-          </a>
-          <span className="text-slate-700">·</span>
-          <span className="text-slate-600">NPDMS Ethiopia © {new Date().getFullYear()}</span>
-        </div>
-      </footer>
+      </div>
 
-      {/* 4. FORGOT PASSWORD & RECOVERY MODAL */}
-      {showForgotModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 text-white shadow-2xl space-y-4 animate-in zoom-in-95">
+      {/* ══════════════════════════════════════════════════════════════════════
+          FORGOT PASSWORD MODAL
+      ══════════════════════════════════════════════════════════════════════ */}
+      {showForgot && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150">
+
             {/* Header */}
-            <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+            <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center">
-                  <KeyRound className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-white">Reset Staff Password</h3>
-                  <p className="text-[11px] text-slate-400">FDRE Ministry of Health Credential Recovery</p>
-                </div>
+                <KeyRound className="w-5 h-5 text-sky-400" />
+                <span className="font-bold text-white">
+                  {fpStep === 1 ? 'Recover Account' : fpStep === 2 ? 'Verify & Reset' : 'Password Reset'}
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowForgotModal(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
+              <button onClick={resetForgot} className="text-slate-500 hover:text-slate-300 cursor-pointer transition">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Error Banner */}
-            {forgotError && (
-              <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs rounded-xl flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span>{forgotError}</span>
-              </div>
-            )}
+            {/* Step dots */}
+            <div className="flex gap-2 justify-center">
+              {[1, 2, 3].map(s => (
+                <div key={s} className={`h-1.5 rounded-full transition-all duration-300 ${s === fpStep ? 'w-8 bg-sky-500' : s < fpStep ? 'w-4 bg-sky-700' : 'w-4 bg-slate-700'}`} />
+              ))}
+            </div>
 
-            {/* STEP 1: Identify Account & Select Channel */}
-            {forgotStep === 1 && (
-              <form onSubmit={handleRequestResetOtp} className="space-y-4 text-xs">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                    Enter Username, License ID, or Work Email
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      required
-                      value={forgotIdentifier}
-                      onChange={(e) => setForgotIdentifier(e.target.value)}
-                      placeholder="e.g. physician.jmc or work email"
-                      className="w-full pl-9 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-sky-500 font-mono"
-                    />
-                  </div>
-                </div>
-
-                {/* Recovery Channel Selector */}
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold text-slate-300">
-                    Verification Method
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setForgotChannel('SMS')}
-                      className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
-                        forgotChannel === 'SMS'
-                          ? 'bg-sky-500/20 border-sky-500 text-sky-200'
-                          : 'bg-slate-950 border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      <div className="font-bold flex items-center gap-1.5">
-                        <MessageSquare className="w-3.5 h-3.5 text-sky-400" />
-                        <span>Ethio Telecom SMS</span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Send 6-digit OTP code to registered phone</p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setForgotChannel('FAYDA')}
-                      className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
-                        forgotChannel === 'FAYDA'
-                          ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                          : 'bg-slate-950 border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      <div className="font-bold flex items-center gap-1.5">
-                        <Fingerprint className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>Fayda National ID</span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Authorize recovery via National Digital ID</p>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2 flex justify-end gap-2 border-t border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setShowForgotModal(false)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={forgotLoading}
-                    className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl shadow-xs transition cursor-pointer flex items-center gap-2"
-                  >
-                    {forgotLoading ? (
-                      <span>Dispatching Code...</span>
-                    ) : (
-                      <>
-                        <span>Send Verification Code</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </>
-                    )}
-                  </button>
-                </div>
+            {/* Step 1: enter identifier */}
+            {fpStep === 1 && (
+              <form onSubmit={fpRequestOtp} className="space-y-4">
+                <p className="text-xs text-slate-400">Enter your username or email to receive a reset code via SMS.</p>
+                <InputField
+                  label="Username or Email"
+                  value={fpId}
+                  onChange={setFpId}
+                  placeholder="e.g. dr_abebe"
+                  icon={User}
+                  autoFocus
+                />
+                <ErrorBox msg={fpErr} />
+                <PrimaryBtn type="submit" loading={fpLoad}>
+                  Send Reset Code <ArrowRight className="w-4 h-4" />
+                </PrimaryBtn>
               </form>
             )}
 
-            {/* STEP 2: Enter OTP & Set New Password */}
-            {forgotStep === 2 && (
-              <form onSubmit={handleConfirmReset} className="space-y-4 text-xs">
-                {/* Simulated Ethio Telecom SMS Toast Notification */}
-                <div className="p-3 bg-emerald-950/60 border border-emerald-500/40 rounded-2xl space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono font-bold text-emerald-400 flex items-center gap-1.5">
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      Ethio Telecom SMS Received
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-mono">Just Now</span>
-                  </div>
-                  <p className="text-[11px] text-slate-200 font-medium">
-                    "ETH-MOH: Your NPDMS verification code is <strong className="font-mono text-emerald-300 tracking-wider text-xs">{demoOtp}</strong>. Dispatched to {forgotMaskedPhone}."
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setForgotOtp(demoOtp)}
-                    className="text-[10px] font-bold text-sky-400 hover:text-sky-300 underline cursor-pointer"
-                  >
-                    ⚡ Click to Auto-Fill Code ({demoOtp})
-                  </button>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                    6-Digit Verification Code (OTP)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    required
-                    value={forgotOtp}
-                    onChange={(e) => setForgotOtp(e.target.value)}
-                    placeholder="Enter 6-digit code"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-center font-mono font-black text-sm tracking-widest text-sky-400 focus:outline-none focus:border-sky-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                      New Password
-                    </label>
-                    <input
-                      type={showNewPassword ? 'text' : 'password'}
-                      required
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Min. 6 chars"
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-sky-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                      Confirm Password
-                    </label>
-                    <input
-                      type={showNewPassword ? 'text' : 'password'}
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Re-enter password"
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-sky-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showNewPassword}
-                      onChange={(e) => setShowNewPassword(e.target.checked)}
-                      className="rounded bg-slate-950 text-sky-600 border-slate-700"
-                    />
-                    <span>Show passwords</span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => handleRequestResetOtp()}
-                    className="text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
-                  >
-                    Resend Code
-                  </button>
-                </div>
-
-                <div className="pt-2 flex justify-end gap-2 border-t border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setForgotStep(1)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl cursor-pointer"
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={forgotLoading}
-                    className="px-4 py-2 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-bold rounded-xl shadow-xs transition cursor-pointer"
-                  >
-                    {forgotLoading ? 'Updating Password...' : 'Save New Password & Sign In'}
-                  </button>
-                </div>
+            {/* Step 2: enter OTP + new password */}
+            {fpStep === 2 && (
+              <form onSubmit={fpReset} className="space-y-4">
+                <p className="text-xs text-slate-400">Code sent to <span className="text-slate-200 font-mono">{fpMasked}</span></p>
+                <DemoBox label="Code" value={fpDemoOtp} />
+                <InputField label="Verification Code" value={fpOtp} onChange={setFpOtp} placeholder="6-digit code" icon={KeyRound} autoFocus />
+                <InputField
+                  label="New Password"
+                  type={showFpPw ? 'text' : 'password'}
+                  value={fpPw}
+                  onChange={setFpPw}
+                  placeholder="Min 6 characters"
+                  icon={Lock}
+                  rightEl={
+                    <button type="button" onClick={() => setShowFpPw(p => !p)} className="text-slate-500 hover:text-slate-300 cursor-pointer transition">
+                      {showFpPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  }
+                />
+                <InputField label="Confirm New Password" type="password" value={fpPw2} onChange={setFpPw2} placeholder="Repeat password" icon={Lock} />
+                <ErrorBox msg={fpErr} />
+                <PrimaryBtn type="submit" loading={fpLoad}>
+                  Reset Password <ArrowRight className="w-4 h-4" />
+                </PrimaryBtn>
               </form>
             )}
 
-            {/* STEP 3: Success Screen */}
-            {forgotStep === 3 && (
-              <div className="text-center py-4 space-y-3">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">
-                  <CheckCircle2 className="w-8 h-8" />
-                </div>
+            {/* Step 3: success */}
+            {fpStep === 3 && (
+              <div className="text-center space-y-4 py-2">
+                <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
                 <div>
-                  <h4 className="font-bold text-sm text-white">Password Reset Complete!</h4>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Your credentials have been securely updated across the National Health Spine.
-                  </p>
+                  <p className="font-bold text-white text-sm">Password Reset Successfully!</p>
+                  <p className="text-xs text-slate-400 mt-1">{fpOk}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowForgotModal(false)}
-                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition cursor-pointer mt-2"
-                >
-                  Return to Sign In (Auto-filled)
-                </button>
+                <PrimaryBtn onClick={resetForgot}>
+                  Back to Login <ArrowRight className="w-4 h-4" />
+                </PrimaryBtn>
               </div>
             )}
           </div>
         </div>
       )}
-      </div>{/* end z-10 wrapper */}
     </div>
   );
 }
