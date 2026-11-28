@@ -239,6 +239,26 @@ export default function LongitudinalEHR({
     }
   };
 
+  const handleDownloadFullRecord = async () => {
+    try {
+      const res = await fetch(`/api/patients/${patientId}/full-record?format=download`);
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const name = [patientData.first_name, patientData.father_name, patientData.npdms_id]
+        .filter(Boolean).join('_');
+      a.download = `${name}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert('Full record export failed. Please try again.');
+    }
+  };
+
   if (loading) {
     return (
       <div className="p-12 text-center text-slate-500 bg-white rounded-xl border border-slate-200">
@@ -393,6 +413,15 @@ export default function LongitudinalEHR({
             >
               <Download className="w-4 h-4" />
               {t.exportFhir}
+            </button>
+
+            <button
+              onClick={handleDownloadFullRecord}
+              className="flex items-center gap-2 px-3 py-2.5 bg-green-50 hover:bg-green-100 text-green-800 border border-green-300 font-semibold rounded-xl text-xs transition"
+              title="Download complete longitudinal patient record as JSON"
+            >
+              <Download className="w-4 h-4 text-green-600" />
+              <span>Full Record ↓</span>
             </button>
           </div>
         </div>

@@ -3065,6 +3065,193 @@ app.get('/api/fhir/Bundle/:patientId', (req, res) => {
 });
 
 // -------------------------------------------------------------
+// 11b. FULL LONGITUDINAL PATIENT RECORD EXPORT
+// -------------------------------------------------------------
+app.get('/api/patients/:id/full-record', (req, res) => {
+  try {
+    const pid = req.params.id;
+    const patient = db.prepare(
+      'SELECT * FROM patients WHERE id = ? OR npdms_id = ?'
+    ).get(pid, pid);
+    if (!patient) return res.status(404).json({ error: 'Patient not found' });
+
+    // Allergies
+    const allergies = db.prepare(
+      'SELECT * FROM patient_allergies WHERE patient_id = ?'
+    ).all(patient.id);
+
+    // Encounters with vitals/SOAP parsed
+    const encounters = db.prepare(`
+      SELECT e.*, u.full_name AS provider_name, f.name AS facility_name
+      FROM encounters e
+      LEFT JOIN users u ON e.provider_id = u.id
+      LEFT JOIN facilities f ON e.facility_id = f.id
+      WHERE e.patient_id = ?
+      ORDER BY e.encounter_date DESC
+    `).all(patient.id).map(enc => {
+      let vitals = null, soap = null;
+      try { vitals = enc.vitals_json ? JSON.parse(enc.vitals_json) : null; } catch(e) {}
+      try { soap  = enc.soap_notes  ? JSON.parse(enc.soap_notes)  : null; } catch(e) {}
+      return { ...enc, vitals, soap };
+    });
+
+    // Diagnoses
+    const diagnoses = db.prepare(`
+      SELECT d.*, u.full_name AS provider_name
+      FROM diagnoses d
+      LEFT JOIN users u ON d.provider_id = u.id
+      WHERE d.patient_id = ?
+      ORDER BY d.diagnosis_date DESC
+    `).all(patient.id);
+
+    // Prescriptions
+    const prescriptions = db.prepare(`
+      SELECT p.*, u.full_name AS prescriber_name, f.name AS facility_name
+      FROM prescriptions p
+      LEFT JOIN users u ON p.prescriber_id = u.id
+      LEFT JOIN facilities f ON p.facility_id = f.id
+      WHERE p.patient_id = ?
+      ORDER BY p.prescribed_date DESC
+    `).all(patient.id);
+
+    // Lab results
+    const labs = db.prepare(`
+      SELECT l.*, u.full_name AS ordered_by_name, f.name AS facility_name
+      FROM lab_results l
+      LEFT JOIN users u ON l.ordered_by = u.id
+      LEFT JOIN facilities f ON l.facility_id = f.id
+      WHERE l.patient_id = ?
+      ORDER BY l.collected_at DESC
+    `).all(patient.id);
+
+    // Procedures
+    const procedures = db.prepare(`
+      SELECT p.*, u.full_name AS performed_by_name, f.name AS facility_name
+      FROM procedures p
+      LEFT JOIN users u ON p.performed_by = u.id
+      LEFT JOIN facilities f ON p.facility_id = f.id
+      WHERE p.patient_id = ?
+      ORDER BY p.procedure_date DESC
+    `).all(patient.id);
+
+    // Admissions
+    const admissions = db.prepare(`
+      SELECT a.*, f.name AS facility_name,
+             u1.full_name AS admitting_provider_name,
+             u2.full_name AS discharging_provider_name
+      FROM admissions a
+      LEFT JOIN facilities f ON a.facility_id = f.id
+      LEFT JOIN users u1 ON a.admitting_provider_id = u1.id
+      LEFT JOIN users u2 ON a.discharging_provider_id = u2.id
+      WHERE a.patient_id = ?
+      ORDER BY a.admission_date DESC
+    `).all(patient.id);
+
+    // Appointments
+    const appointments = db.prepare(`
+      SELECT a.*, u.full_name AS provider_name, f.name AS facility_name
+      FROM appointments a
+      LEFT JOIN users u ON a.provider_id = u.id
+      LEFT JOIN facilities f ON a.facility_id = f.id
+      WHERE a.patient_id = ?
+      ORDER BY a.appointment_date DESC
+    `).all(patient.id);
+
+    // Referrals
+    const referrals = db.prepare(`
+      SELECT r.*, u.full_name AS referring_provider_name,
+             f1.name AS from_facility_name, f2.name AS to_facility_name
+      FROM referrals r
+      LEFT JOIN users u ON r.referring_provider_id = u.id
+      LEFT JOIN facilities f1 ON r.from_facility_id = f1.id
+      LEFT JOIN facilities f2 ON r.to_facility_id = f2.id
+      WHERE r.patient_id = ?
+      ORDER BY r.referral_date DESC
+    `).all(patient.id);
+
+    // Vaccinations
+    const vaccinations = db.prepare(`
+      SELECT v.*, u.full_name AS administered_by_name, f.name AS facility_name
+      FROM vaccinations v
+      LEFT JOIN users u ON v.administered_by = u.id
+      LEFT JOIN facilities f ON v.facility_id = f.id
+      WHERE v.patient_id = ?
+      ORDER BY v.administration_date DESC
+    `).all(patient.id);
+
+    // Maternal records
+    let maternalRecords = [];
+    try {
+      maternalRecords = db.prepare(
+        'SELECT * FROM maternal_records WHERE patient_id = ? ORDER BY created_at DESC'
+      ).all(patient.id);
+    } catch(e) {}
+
+    const fullName = [patient.first_name, patient.father_name, patient.grandfather_name]
+      .filter(Boolean).join('_');
+
+    const record = {
+      metadata: {
+        export_version: '2.0',
+        system: 'Ethiopian National Patient Data Management System (NPDMS)',
+        ministry: 'Federal Ministry of Health - Ethiopia',
+        generated_at: new Date().toISOString(),
+        npdms_id: patient.npdms_id,
+        patient_name: fullName.replace(/_/g, ' '),
+        record_summary: {
+          allergies: allergies.length,
+          encounters: encounters.length,
+          diagnoses: diagnoses.length,
+          prescriptions: prescriptions.length,
+          lab_results: labs.length,
+          procedures: procedures.length,
+          admissions: admissions.length,
+          appointments: appointments.length,
+          referrals: referrals.length,
+          vaccinations: vaccinations.length,
+          maternal_records: maternalRecords.length
+        }
+      },
+      demographics: patient,
+      allergies,
+      encounters,
+      diagnoses,
+      prescriptions,
+      lab_results: labs,
+      procedures,
+      admissions,
+      appointments,
+      referrals,
+      vaccinations,
+      maternal_records: maternalRecords
+    };
+
+    const { format } = req.query;
+    if (format === 'download') {
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${fullName}_${patient.npdms_id}.json"`
+      );
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.json(record);
+
+    recordAudit(
+      req.headers['x-user-id'] || 'USR-INT-01',
+      req.headers['x-user-role'] || 'SYSTEM',
+      req.headers['x-user-role'] || 'SYSTEM',
+      req.headers['x-facility-id'] || 'FAC-JUMC',
+      patient.id,
+      'FULL_RECORD_EXPORT',
+      `Full longitudinal record exported for ${patient.npdms_id}`
+    );
+  } catch (err) {
+    console.error('Full record export error:', err);
+    res.status(500).json({ error: 'Failed to export patient record', details: err.message });
+  }
+});
+
+// -------------------------------------------------------------
 // 12. OPERATIONAL ANALYTICS & HOSPITAL DASHBOARD
 // -------------------------------------------------------------
 app.get('/api/analytics/dashboard', (req, res) => {

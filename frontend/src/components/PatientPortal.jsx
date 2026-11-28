@@ -40,6 +40,24 @@ export default function PatientPortal({
     return <div className="p-8 text-center text-slate-400 text-xs">Loading patient portal...</div>;
   }
 
+  const handleDownloadFullRecord = async () => {
+    try {
+      const res = await fetch(`/api/patients/${targetPatientId}/full-record?format=download`);
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${patientData.first_name}_${patientData.father_name}_${patientData.npdms_id}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert('Could not download record. Please try again.');
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       {/* Patient Welcome Card */}
@@ -73,6 +91,15 @@ export default function PatientPortal({
             >
               <QrCode className="w-4 h-4 text-sky-600" />
               <span>Digital Health Card</span>
+            </button>
+
+            <button
+              onClick={handleDownloadFullRecord}
+              className="px-3.5 py-2.5 bg-green-500 hover:bg-green-600 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer"
+              title="Download your complete health record as JSON"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download My Record</span>
             </button>
           </div>
         </div>
