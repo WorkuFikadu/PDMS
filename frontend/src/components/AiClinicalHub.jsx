@@ -37,7 +37,14 @@ export default function AiClinicalHub({
     { label: 'Current Medications', q: 'What medications is this patient currently taking across all hospitals?' },
     { label: 'Blood Pressure Trajectory', q: 'Summarize the patient BP trajectory from Agaro to Jimma Medical Center.' },
     { label: 'Recent Lab Abnormalities', q: 'What were the patient recent abnormal blood sugar and lab results?' },
-    { label: 'Surgical History', q: 'Are there any past operations or surgical procedures on file?' }
+    { label: 'Surgical History', q: 'Are there any past operations or surgical procedures on file?' },
+    // National scope prompts
+    { label: 'National Hospital Overview', q: 'Give me a national hospital network overview' },
+    { label: 'Blood Bank Status', q: 'What is the blood bank status across all facilities?' },
+    { label: 'All Patients List', q: 'Show all patients in the system' },
+    { label: 'Low Stock Drugs', q: 'What drugs are low stock right now?' },
+    { label: 'ICU & Ward Beds', q: 'What are the ICU and ward bed availabilities?' },
+    { label: 'MOH TB Protocol', q: 'What is the Ethiopian MOH TB treatment protocol?' }
   ];
 
   const handleSendChat = async (questionText) => {

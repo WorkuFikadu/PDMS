@@ -5,6 +5,7 @@ const { db, initDatabase } = require('./database');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { answerNationalAiQuery, buildDynamicCopilotSummary } = require('./aiEngine');
 const { sendOtp, sendSecurityAlert, getSmsLogs } = require('./sms');
 const {
   startBackgroundJobs,
@@ -2288,237 +2289,87 @@ app.post('/api/appointments', (req, res) => {
 // -------------------------------------------------------------
 // 8E. AI CLINICAL COPILOT & LONGITUDINAL RECORD SUMMARIZER
 // -------------------------------------------------------------
-app.post('/api/ai/summarize', (req, res) => {
+app.post('/api/ai/summarize', async (req, res) => {
   const { patient_id, language = 'en', user_name, user_role, facility_id } = req.body;
+  if (!patient_id) return res.status(400).json({ error: 'Patient ID is required' });
 
-  if (!patient_id) {
-    return res.status(400).json({ error: 'Patient ID is required' });
+  try {
+    const summary = await buildDynamicCopilotSummary({ db, patientId: patient_id, language });
+    if (!summary) return res.status(404).json({ error: 'Patient not found' });
+
+    recordAudit(
+      req.headers['x-user-id'] || 'USR-DOC-01',
+      user_name || 'Clinician', user_role || 'DOCTOR',
+      facility_id || 'FAC-JUMC', summary.patient.id,
+      'AI_CLINICAL_SUMMARY', 'LONGITUDINAL_AI_DIGEST',
+      `Generated AI clinical summary (lang: ${language}) for ${summary.patient.first_name} ${summary.patient.father_name}`
+    );
+
+    res.json({
+      patient_id: summary.patient.id,
+      patient_name: `${summary.patient.first_name} ${summary.patient.father_name}`,
+      npdms_id: summary.patient.npdms_id,
+      language,
+      generated_at: new Date().toISOString(),
+      aiModel: 'NPDMS National BioClinical AI Engine v4.0 (Full Spine RAG + Ethiopian MOH STG)',
+      executiveDigest: summary.executiveDigest,
+      criticalAlerts: summary.criticalAlerts,
+      activeRegimen: summary.activeRegimen,
+      labInsights: summary.labInsights,
+      recommendedPlan: summary.recommendedPlan
+    });
+  } catch (err) {
+    console.error('[AI Summarize Error]', err);
+    res.status(500).json({ error: 'AI summarization failed', detail: err.message });
   }
-
-  const patient = db.prepare(`
-    SELECT p.*, f.name as facility_name
-    FROM patients p LEFT JOIN facilities f ON p.created_facility_id = f.id
-    WHERE p.id = ? OR p.npdms_id = ?
-  `).get(patient_id, patient_id);
-
-  if (!patient) {
-    return res.status(404).json({ error: 'Patient not found' });
-  }
-
-  const allergies = db.prepare("SELECT * FROM allergies WHERE patient_id = ? AND status = 'ACTIVE'").all(patient.id);
-  const encounters = db.prepare(`
-    SELECT e.*, f.name as facility_name, u.full_name as provider_name
-    FROM encounters e
-    JOIN facilities f ON e.facility_id = f.id
-    JOIN users u ON e.provider_id = u.id
-    WHERE e.patient_id = ?
-    ORDER BY e.started_at DESC
-  `).all(patient.id);
-  const diagnoses = db.prepare("SELECT * FROM diagnoses WHERE patient_id = ?").all(patient.id);
-  const activeRx = db.prepare("SELECT * FROM prescriptions WHERE patient_id = ? AND status = 'ACTIVE'").all(patient.id);
-  const labs = db.prepare("SELECT * FROM lab_investigations WHERE patient_id = ? AND status = 'COMPLETED' ORDER BY completed_at DESC LIMIT 6").all(patient.id);
-  const procedures = db.prepare("SELECT * FROM procedures WHERE patient_id = ? ORDER BY performed_at DESC").all(patient.id);
-
-  // Synthesize intelligent clinical analysis
-  const age = new Date().getFullYear() - new Date(patient.date_of_birth).getFullYear();
-  const criticalAllergies = allergies.filter(a => a.severity === 'LIFE_THREATENING' || a.severity === 'SEVERE');
-  const abnormalLabs = labs.filter(l => l.interpretation === 'ABNORMAL' || l.interpretation === 'CRITICAL');
-
-  let summaryContent = {};
-
-  if (language === 'om') {
-    summaryContent = {
-      executiveDigest: `Dhukkubsataan ${patient.first_name} ${patient.father_name} (${age} waggaa, ${patient.gender}) galmee yaalaa dhaabbilee ${encounters.length} keessatti qaba. Jalqaba Hospitaala Agarootti qorannoo dhiibbaa dhiigaa olka'aa fi sukkaara dhiigaatiin qabamee yaalli eegalame. Itti aansuudhaan JUMC keessatti qorannoon bal'aan taasifamee doozii qorichaa foyya'eera.`,
-      criticalAlerts: criticalAllergies.length > 0
-        ? `⚠️ AKE EKKACHIISA ALARJII: Dhukkubsataan alarjii cimaa qoricha '${criticalAllergies.map(a => a.allergen).join(', ')}' irratti qaba. Anaphylaxis fiduu danda'a.`
-        : 'Alarjiin balaa qabu hin galmoofne.',
-      activeRegimen: `Qorichoota ammaa: ${activeRx.map(r => `${r.medication_name} (${r.dosage}, ${r.frequency})`).join('; ') || 'Qorichi hin jiru'}.`,
-      labInsights: abnormalLabs.length > 0
-        ? `Bu'aa qorannoo xiyyeeffannaa barbaadu: ${abnormalLabs.map(l => `${l.test_name}: ${l.result_value} ${l.units} (${l.interpretation})`).join(' | ')}.`
-        : 'Qorannoon laabii hundi idileedha.',
-      recommendedPlan: "Hordoffii dhiibbaa dhiigaa itti fufuu, qorannoo sukkaaraa (HbA1c) ji'oota 3 keessatti irra deebiin qorachuu, fi gorsa soorataa kennuu."
-    };
-  } else if (language === 'am') {
-    summaryContent = {
-      executiveDigest: `ታካሚ ${patient.first_name} ${patient.father_name} (ዕድሜ ${age}፣ ${patient.gender === 'MALE' ? 'ወንድ' : 'ሴት'}) በ${encounters.length} የተለያዩ የጤና ተቋማት የህክምና ታሪክ አላቸው። በአጋሮ የመጀመሪያ ደረጃ ሆስፒታል ለደም ግፊት እና ስኳር ምርመራ ከተደረገ በኋላ ወደ ጅማ ዩኒቨርሲቲ ስፔሻላይዝድ ሆስፒታል ተልከው የተሟላ ምርመራ እና የመድኃኒት ማስተካከያ ተደርጎላቸዋል።`,
-      criticalAlerts: criticalAllergies.length > 0
-        ? `⚠️ አስቸኳይ የአለርጂ ማስጠንቀቂያ፡ ታካሚው ለ'${criticalAllergies.map(a => a.allergen).join('፣ ')}' ከፍተኛ አለርጂ (Anaphylaxis) አለባቸው። መታዘዝ የለበትም።`
-        : 'የከፋ አለርጂ አልተመዘገበም።',
-      activeRegimen: `ወቅታዊ መድኃኒቶች፡ ${activeRx.map(r => `${r.medication_name} (${r.dosage}፣ ${r.frequency})`).join('፤ ') || 'ምንም አልታዘዘም'}።`,
-      labInsights: abnormalLabs.length > 0
-        ? `ክትትል የሚሹ የላብ ውጤቶች፡ ${abnormalLabs.map(l => `${l.test_name}፡ ${l.result_value} ${l.units} (${l.interpretation})`).join(' | ')}።`
-        : 'ሁሉም የላብ ውጤቶች በመደበኛ ክልል ውስጥ ናቸው።',
-      recommendedPlan: 'የደም ግፊት ክትትልን መቀጠል፤ የኩላሊት ተግባር እና የስኳር (HbA1c) ምርመራ በ3 ወራት ውስጥ መደገም፤ የአመጋገብ ምክክር መቀጠል።'
-    };
-  } else {
-    summaryContent = {
-      executiveDigest: `${patient.first_name} ${patient.father_name} (${age}yo ${patient.gender}) has a longitudinal care trajectory across ${encounters.length} participating health facilities. Initially diagnosed with uncontrolled Stage 2 Hypertension and Type 2 Diabetes at Agaro Primary Hospital; subsequently stepped-up on dual antihypertensive therapy and monitored at Jimma Medical Center (JMC).`,
-      criticalAlerts: criticalAllergies.length > 0
-        ? `⚠️ CRITICAL ALLERGY ALERT: Patient has documented ${criticalAllergies[0].severity} allergy to '${criticalAllergies.map(a => a.allergen).join(', ')}' (${criticalAllergies[0].reaction}). Contraindicated for all Beta-lactam antibiotic therapies.`
-        : 'No life-threatening allergies documented.',
-      activeRegimen: `Active Pharmacotherapy: ${activeRx.map(r => `${r.medication_name} ${r.dosage} (${r.frequency})`).join('; ') || 'None active'}.`,
-      labInsights: abnormalLabs.length > 0
-        ? `Key Diagnostic Alerts: ${abnormalLabs.map(l => `${l.test_name}: ${l.result_value} ${l.units} [${l.interpretation}]`).join(' | ')}.`
-        : 'All recent laboratory observations are within physiological limits.',
-      recommendedPlan: 'Continue Amlodipine/Losartan combination. Target BP < 130/80 mmHg. Repeat HbA1c and Serum Creatinine at 3 months. Maintain counter-referral communication with primary health center.'
-    };
-  }
-
-  recordAudit(
-    req.headers['x-user-id'] || 'USR-DOC-01',
-    user_name || 'Clinician',
-    user_role || 'DOCTOR',
-    facility_id || 'FAC-JUMC',
-    patient.id,
-    'AI_CLINICAL_SUMMARY',
-    'LONGITUDINAL_AI_DIGEST',
-    `Generated AI-assisted clinical summary in language: ${language}`
-  );
-
-  res.json({
-    patient_id: patient.id,
-    patient_name: `${patient.first_name} ${patient.father_name}`,
-    npdms_id: patient.npdms_id,
-    language,
-    generated_at: new Date().toISOString(),
-    aiModel: 'NPDMS Clinical Health Engine (Ethiopian MOH Clinical Guidelines)',
-    ...summaryContent
-  });
 });
 
 // -------------------------------------------------------------
 // 8E-2. AI CLINICAL CHATBOT & EHR ASSISTANT (NATURAL LANGUAGE Q&A)
 // -------------------------------------------------------------
-app.post('/api/ai/ask', (req, res) => {
-  const { patient_id, question, language = 'en', user_name, user_role, facility_id } = req.body;
+app.post('/api/ai/ask', async (req, res) => {
+  const { patient_id, question, language = 'en', user_name, user_role, facility_id, history = [] } = req.body;
 
   if (!patient_id || !question) {
     return res.status(400).json({ error: 'Patient ID and question are required' });
   }
 
-  const patient = db.prepare("SELECT * FROM patients WHERE id = ? OR npdms_id = ?").get(patient_id, patient_id);
-  if (!patient) return res.status(404).json({ error: 'Patient not found' });
+  try {
+    const result = await answerNationalAiQuery({
+      db,
+      patientId: patient_id,
+      question,
+      language,
+      userName: user_name,
+      userRole: user_role,
+      facilityId: facility_id,
+      history
+    });
 
-  const allergies = db.prepare("SELECT * FROM allergies WHERE patient_id = ?").all(patient.id);
-  const encounters = db.prepare(`
-    SELECT e.*, f.name as facility_name
-    FROM encounters e JOIN facilities f ON e.facility_id = f.id
-    WHERE e.patient_id = ? ORDER BY e.started_at DESC
-  `).all(patient.id);
-  const activeRx = db.prepare(`
-    SELECT p.*, f.name as facility_name
-    FROM prescriptions p JOIN facilities f ON p.facility_id = f.id
-    WHERE p.patient_id = ? AND p.status = 'ACTIVE'
-  `).all(patient.id);
-  const diagnoses = db.prepare("SELECT * FROM diagnoses WHERE patient_id = ?").all(patient.id);
-  const labs = db.prepare("SELECT * FROM lab_investigations WHERE patient_id = ? ORDER BY completed_at DESC LIMIT 8").all(patient.id);
-  const procedures = db.prepare("SELECT * FROM procedures WHERE patient_id = ?").all(patient.id);
+    recordAudit(
+      req.headers['x-user-id'] || 'USR-DOC-01',
+      user_name || 'Clinician',
+      user_role || 'DOCTOR',
+      facility_id || 'FAC-JUMC',
+      result.resolvedPatientId || null,
+      'AI_CLINICAL_QUERY',
+      'AI_EHR_NATIONAL_COPILOT',
+      `AI asked: "${question.slice(0, 80)}"`
+    );
 
-  const q = question.toLowerCase();
-  let answer = '';
-  let citations = [];
-
-  // 1. Allergies / Contraindications
-  if (q.includes('allergy') || q.includes('allergies') || q.includes('penicillin') || q.includes('reaction') || q.includes('alarjii') || q.includes('አለርጂ')) {
-    if (allergies.length > 0) {
-      const algDesc = allergies.map(a => `${a.allergen} (${a.reaction}, ${a.severity})`).join('; ');
-      if (language === 'om') {
-        answer = `Dhukkubsataan kun alarjii galmaa'e qaba: ${algDesc}. Qorichoota garee Penicillin/Beta-lactam keessa jiran kennuun dhorkaadha sababiin isaas Anaphylaxis fiduu danda'a.`;
-      } else if (language === 'am') {
-        answer = `ይህ ታካሚ የተመዘገበ አለርጂ አለበት፡ ${algDesc}። ለፔኒሲሊን እና ተዛማጅ አንቲባዮቲክስ ከፍተኛ አለርጂ (Anaphylaxis) ስላለባቸው በፍጹም መታዘዝ የለበትም።`;
-      } else {
-        answer = `Patient has documented active allergies: ${algDesc}. Beta-lactam and Penicillin class antibiotics are strictly contraindicated due to risk of life-threatening anaphylactic shock and bronchospasm.`;
-      }
-      citations.push('Allergy Registry [Agaro Primary Hospital]');
-    } else {
-      answer = language === 'om' ? 'Alarjiin balaa qabu hin jiru.' : language === 'am' ? 'የተመዘገበ አለርጂ የለም።' : 'No documented life-threatening drug allergies found for this patient.';
-    }
+    res.json({
+      question,
+      answer: result.answer,
+      language,
+      citations: [...new Set(result.citations || [])],
+      model: result.model,
+      resolvedPatientId: result.resolvedPatientId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err) {
+    console.error('[AI Ask Error]', err);
+    res.status(500).json({ error: 'AI query failed', detail: err.message });
   }
-  // 2. Medications / Prescriptions
-  else if (q.includes('medication') || q.includes('drug') || q.includes('prescription') || q.includes('taking') || q.includes('dose') || q.includes('qorich') || q.includes('መድኃኒት')) {
-    if (activeRx.length > 0) {
-      const rxList = activeRx.map(r => `• ${r.medication_name} ${r.dosage} (${r.frequency}, route: ${r.route}) - Prescribed by ${r.facility_name}`).join('\n');
-      if (language === 'om') {
-        answer = `Qorichoota yeroo ammaa dhukkubsataan fudhachaa jiru:\n${rxList}\nQorichoota kana yeroo hunda sirnaan hordofuu qabu.`;
-      } else if (language === 'am') {
-        answer = `ታካሚው በአሁኑ ጊዜ የሚወስዳቸው መድኃኒቶች፡\n${rxList}\nመድኃኒቶቹን በመደበኛነት እንዲወስዱ እና የደም ግፊትና ስኳር ክትትል እንዲደረግ ይመከራል።`;
-      } else {
-        answer = `Current active pharmacotherapy across all hospitals:\n${rxList}\n\nClinical Recommendation: Assess adherence and monitor renal/metabolic panel every 3 months.`;
-      }
-      citations = activeRx.map(r => r.facility_name);
-    } else {
-      answer = 'No active prescriptions currently documented on file.';
-    }
-  }
-  // 3. Blood Pressure / Hypertension trajectory
-  else if (q.includes('bp') || q.includes('blood pressure') || q.includes('hypertension') || q.includes('dhiibbaa') || q.includes('ደም ግፊት')) {
-    if (language === 'om') {
-      answer = `Seenaan dhiibbaa dhiigaa: Jalqaba Hospitaala Agarootti dhiibbaan dhiigaa 172/104 mmHg ture (Stage 2 Hypertension). Erga gara Jimma Medical Center dhufee qorichi Amlodipine 10mg fi Losartan 50mg itti dabalamee dhiibbaan dhiigaa gara 138/86 mmHg tti gadi bu'eera.`;
-    } else if (language === 'am') {
-      answer = `የደም ግፊት ታሪክ፡ መጀመሪያ በአጋሮ ሆስፒታል 172/104 mmHg (ደረጃ 2 የደም ግፊት) ሆኖ ተገኝቷል። ወደ ጅማ ሜዲካል ሴንተር ከመጡ በኋላ መድኃኒታቸው (አምሎዲፒን 10mg + ሎሳርታን 50mg) ተስተካክሎ ወደ 138/86 mmHg ዝቅ ብሏል።`;
-    } else {
-      answer = `Blood Pressure Trajectory across facilities:\n• Baseline at Agaro Primary Hospital: 172/104 mmHg (Severe Stage 2 HTN with hypertensive symptoms).\n• Specialist Titration at Jimma Medical Center: Dual regimen stepped up (Amlodipine 10mg + Losartan 50mg daily). BP improved to 138/86 mmHg.\n• Target Goal: < 130/80 mmHg per Ethiopian NCD guidelines.`;
-    }
-    citations = ['Agaro Primary Hospital (2026-09-12)', 'Jimma Medical Center (2026-10-18)'];
-  }
-  // 4. Lab Results & Diabetes
-  else if (q.includes('lab') || q.includes('sugar') || q.includes('glucose') || q.includes('hba1c') || q.includes('diabetes') || q.includes('sukkaar') || q.includes('ስኳር')) {
-    if (language === 'om') {
-      answer = `Qorannoon laabii sukkaara dhiigaa (HbA1c: 8.4%, Random Glucose: 245 mg/dL) olka'aa ta'uu agarsiisa. Qorichi Metformin 500mg kennamee ture; soorata sirreessuu fi sochii qaamaa gochuun barbaachisaadha.`;
-    } else if (language === 'am') {
-      answer = `የላቦራቶሪ ውጤቶች፡ የረጅም ጊዜ ስኳር (HbA1c) 8.4% እና የደም ስኳር (RBG) 245 mg/dL በመሆኑ ከፍተኛ ነው። ታካሚው ሜትፎርሚን 500mg እንዲወስዱ እና የአመጋገብ ክትትል እንዲያደርጉ ታዟል።`;
-    } else {
-      answer = `Diagnostic & Glycemic Profile:\n• HbA1c: 8.4% (Elevated, reflects sub-optimal glycemic control over past 90 days; target is < 7.0%).\n• Random Blood Glucose: 245 mg/dL (Abnormal hyperglycemic elevation).\n• Serum Creatinine: 1.1 mg/dL (Normal baseline renal filtration).\n• Plan: Reinforce Metformin compliance, dietary lifestyle counseling, and repeat HbA1c in 12 weeks.`;
-    }
-    citations = ['Central Clinical Laboratory - JMC', 'Outpatient Lab - Agaro'];
-  }
-  // 5. Surgery & Procedures
-  else if (q.includes('surgery') || q.includes('operation') || q.includes('procedure') || q.includes('baqaqs') || q.includes('ቀዶ ጥገና')) {
-    if (procedures.length > 0) {
-      const p = procedures[0];
-      answer = `Surgical History: Patient underwent "${p.procedure_name}" (Category: ${p.category}) on ${p.performed_at?.slice(0, 10)}. Surgeon: ${p.surgeon_name}. Anesthesia: ${p.anesthesia_type}. Post-operative outcome: Satisfactory recovery without acute surgical site infection.`;
-    } else {
-      answer = `No major surgical procedures are documented on file for ${patient.first_name} ${patient.father_name}. Surgical history is clear.`;
-    }
-    citations = ['Surgical Services Department'];
-  }
-  // 6. Hospital journey / Cross-facility provenance
-  else if (q.includes('hospital') || q.includes('visit') || q.includes('facility') || q.includes('dhaabbata') || q.includes('ተቋም')) {
-    const facs = [...new Set(encounters.map(e => e.facility_name))];
-    answer = `Cross-Hospital Longitudinal Care Summary:\nPatient ${patient.first_name} ${patient.father_name} has received care across ${facs.length} distinct Ethiopian health facilities:\n` +
-      facs.map((f, i) => `${i + 1}. ${f} (${encounters.filter(e => e.facility_name === f).length} encounter(s))`).join('\n') +
-      `\n\nAll records are linked under verified Fayda National ID: ${patient.fayda_fin || 'Internal NPDMS ID'}.`;
-    citations = facs;
-  }
-  // 7. General Synthesis
-  else {
-    answer = `Clinical AI Synthesis for ${patient.first_name} ${patient.father_name} (${patient.gender}, DOB ${patient.date_of_birth}):\n` +
-      `• Active Diagnoses: ${diagnoses.map(d => `${d.condition_name} (${d.icd10_code})`).join(', ') || 'Hypertension & Type 2 Diabetes'}.\n` +
-      `• Critical Safety: Documented ${allergies[0]?.severity || 'SEVERE'} allergy to ${allergies[0]?.allergen || 'Penicillin'}.\n` +
-      `• Pharmacotherapy: ${activeRx.map(r => r.medication_name).join(', ') || 'Amlodipine, Losartan'}.\n` +
-      `• Status across facilities: Synchronized via National Health Spine.`;
-    citations = ['NPDMS Unified Health Spine'];
-  }
-
-  recordAudit(
-    req.headers['x-user-id'] || 'USR-DOC-01',
-    user_name || 'Clinician',
-    user_role || 'DOCTOR',
-    facility_id || 'FAC-JUMC',
-    patient.id,
-    'AI_CLINICAL_QUERY',
-    'AI_EHR_COPILOT',
-    `Asked AI: "${question.slice(0, 60)}..."`
-  );
-
-  res.json({
-    question,
-    answer,
-    language,
-    citations: [...new Set(citations)],
-    model: 'NPDMS BioClinical AI Engine v2.4 (Ethiopian MOH Clinical Guidelines)',
-    timestamp: new Date().toISOString()
-  });
 });
 
 // -------------------------------------------------------------
