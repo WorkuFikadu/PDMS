@@ -26,6 +26,7 @@ import { apiFetch } from './api';
 import { translations } from './i18n';
 import { CheckCircle2, Stethoscope, X, ShieldAlert, Lock } from 'lucide-react';
 import { hasPermission, ROLE_PERMISSIONS } from './rbac';
+import HealthTechBg from './components/HealthTechBg';
 
 export { hasPermission, ROLE_PERMISSIONS };
 
@@ -286,8 +287,10 @@ export default function App() {
           onOpenOfflineModal={() => setShowOfflineModal(true)}
         />
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/70">
-          <div className="max-w-7xl mx-auto space-y-4">
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/70 relative">
+          {/* Health-tech decorative background — visible on all module pages */}
+          <HealthTechBg variant="light" />
+          <div className="max-w-7xl mx-auto space-y-4 relative z-10">
             {loading ? (
               <div className="p-16 text-center text-slate-500 font-medium text-sm">
                 Connecting to Ethiopian National Patient Data Management System...

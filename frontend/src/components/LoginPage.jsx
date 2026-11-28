@@ -1,6 +1,7 @@
 // frontend/src/components/LoginPage.jsx
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../api';
+import HealthTechBg from './HealthTechBg';
 import {
   ShieldCheck, Lock, User, Building2, KeyRound, Fingerprint,
   QrCode, ArrowRight, CheckCircle2, AlertCircle, Eye, EyeOff,
@@ -471,54 +472,9 @@ export default function LoginPage({
         }}
       />
 
-      {/* Floating medical cross icons (decorative, non-interactive) */}
-      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none select-none">
-        {[
-          { top: '8%',  left: '4%',  size: 40, opacity: 0.06, delay: '0s',   dur: '12s' },
-          { top: '20%', left: '90%', size: 28, opacity: 0.05, delay: '3s',   dur: '16s' },
-          { top: '55%', left: '6%',  size: 20, opacity: 0.04, delay: '6s',   dur: '20s' },
-          { top: '75%', left: '85%', size: 36, opacity: 0.07, delay: '1s',   dur: '14s' },
-          { top: '40%', left: '94%', size: 18, opacity: 0.04, delay: '8s',   dur: '18s' },
-          { top: '88%', left: '20%', size: 32, opacity: 0.05, delay: '4s',   dur: '22s' },
-          { top: '65%', left: '50%', size: 14, opacity: 0.03, delay: '10s',  dur: '25s' },
-        ].map((c, i) => (
-          <svg
-            key={i}
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            className="text-sky-400 absolute"
-            style={{
-              top: c.top, left: c.left,
-              width: c.size, height: c.size,
-              opacity: c.opacity,
-              animation: `floatIcon ${c.dur} ${c.delay} ease-in-out infinite alternate`,
-            }}
-          >
-            <path d="M11 2h2v7h7v2h-7v7h-2v-7H4v-2h7V2z"/>
-          </svg>
-        ))}
-
-        {/* Floating heart-pulse icons */}
-        {[
-          { top: '30%', left: '2%',  size: 22, opacity: 0.05, delay: '5s',  dur: '19s' },
-          { top: '10%', left: '75%', size: 18, opacity: 0.04, delay: '2s',  dur: '23s' },
-          { top: '82%', left: '60%', size: 26, opacity: 0.05, delay: '7s',  dur: '17s' },
-        ].map((c, i) => (
-          <svg
-            key={`h${i}`}
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            className="text-rose-400 absolute"
-            style={{
-              top: c.top, left: c.left,
-              width: c.size, height: c.size,
-              opacity: c.opacity,
-              animation: `floatIcon ${c.dur} ${c.delay} ease-in-out infinite alternate`,
-            }}
-          >
-            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-          </svg>
-        ))}
+      {/* Health-tech decorative icons — DNA, heartbeat, stethoscope, brain, etc. */}
+      <div className="fixed inset-0 z-0">
+        <HealthTechBg variant="dark" />
       </div>
 
       {/* Top-center soft spotlight beam */}
