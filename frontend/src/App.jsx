@@ -52,16 +52,36 @@ export default function App() {
 
   // ── 20-minute session timeout ─────────────────────────────────────────────
   const SESSION_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes
-  const [sessionExpired, setSessionExpired] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(() => {
+    try {
+      const hasUser = !!localStorage.getItem('npdms_auth_user');
+      const lastAct = Number(localStorage.getItem('npdms_last_activity') || '0');
+      return hasUser && lastAct > 0 && (Date.now() - lastAct > SESSION_TIMEOUT_MS);
+    } catch {
+      return false;
+    }
+  });
   const [reAuthPw, setReAuthPw] = useState('');
+  const [showReAuthPw, setShowReAuthPw] = useState(false);
   const [reAuthError, setReAuthError] = useState('');
   const [reAuthLoading, setReAuthLoading] = useState(false);
-  const lastActivityRef = useRef(Date.now());
+  const lastActivityRef = useRef((() => {
+    const saved = Number(localStorage.getItem('npdms_last_activity') || '0');
+    return saved > 0 ? saved : Date.now();
+  })());
+  const lastSavedActivityRef = useRef(0);
   const timeoutCheckRef = useRef(null);
 
   const resetActivityTimer = useCallback(() => {
-    lastActivityRef.current = Date.now();
-  }, []);
+    if (sessionExpired) return;
+    const now = Date.now();
+    lastActivityRef.current = now;
+    // Persist every ~5s so refreshes/closed tabs honor the 20-minute limit
+    if (now - lastSavedActivityRef.current > 5000) {
+      lastSavedActivityRef.current = now;
+      try { localStorage.setItem('npdms_last_activity', String(now)); } catch {}
+    }
+  }, [sessionExpired]);
 
   // Start/clear the inactivity checker when user logs in/out
   useEffect(() => {
@@ -70,44 +90,78 @@ export default function App() {
       setSessionExpired(false);
       return;
     }
-    lastActivityRef.current = Date.now();
-    const EVENTS = ['mousemove', 'keydown', 'mousedown', 'touchstart', 'scroll'];
-    EVENTS.forEach(ev => window.addEventListener(ev, resetActivityTimer, { passive: true }));
-    timeoutCheckRef.current = setInterval(() => {
+    const storedLast = Number(localStorage.getItem('npdms_last_activity') || '0');
+    if (storedLast > 0 && Date.now() - storedLast > SESSION_TIMEOUT_MS) {
+      setSessionExpired(true);
+    } else if (!storedLast) {
+      const now = Date.now();
+      lastActivityRef.current = now;
+      try { localStorage.setItem('npdms_last_activity', String(now)); } catch {}
+    }
+
+    const checkTimeout = () => {
       if (Date.now() - lastActivityRef.current > SESSION_TIMEOUT_MS) {
         setSessionExpired(true);
       }
-    }, 30_000); // check every 30 s
+    };
+
+    const EVENTS = ['mousemove', 'keydown', 'mousedown', 'touchstart', 'scroll'];
+    EVENTS.forEach(ev => window.addEventListener(ev, resetActivityTimer, { passive: true }));
+    document.addEventListener('visibilitychange', checkTimeout);
+    timeoutCheckRef.current = setInterval(checkTimeout, 15_000); // check every 15 s
     return () => {
       clearInterval(timeoutCheckRef.current);
       EVENTS.forEach(ev => window.removeEventListener(ev, resetActivityTimer));
+      document.removeEventListener('visibilitychange', checkTimeout);
     };
   }, [currentUser, resetActivityTimer]);
 
   const handleReAuth = async e => {
     e?.preventDefault();
+    if (!reAuthPw) {
+      setReAuthError('Please enter your password.');
+      return;
+    }
     setReAuthError(''); setReAuthLoading(true);
     try {
-      const res  = await apiFetch('/api/auth/login', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: currentUser.username, password: reAuthPw, facility_id: currentUser.facility_id })
+      const res = await apiFetch('/api/auth/reauth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: currentUser.id,
+          username: currentUser.username,
+          password: reAuthPw,
+          facility_id: currentUser.facility_id
+        })
       });
       const data = await res.json();
-      if (!res.ok) { setReAuthError(data.error || 'Incorrect password.'); }
-      else {
+      if (!res.ok || !data.user) {
+        setReAuthError(data.error || 'Incorrect password. Please try again.');
+      } else {
+        const now = Date.now();
         localStorage.setItem('npdms_auth_user', JSON.stringify(data.user));
+        localStorage.setItem('npdms_last_activity', String(now));
         if (data.token) localStorage.setItem('npdms_auth_token', data.token);
-        setSessionExpired(false); setReAuthPw(''); setReAuthError('');
-        lastActivityRef.current = Date.now();
+        setCurrentUser(data.user);
+        lastActivityRef.current = now;
+        lastSavedActivityRef.current = now;
+        setSessionExpired(false);
+        setReAuthPw('');
+        setShowReAuthPw(false);
+        setReAuthError('');
       }
-    } catch { setReAuthError('Network error. Try again.'); }
-    finally { setReAuthLoading(false); }
+    } catch {
+      setReAuthError('Network error. Check connection and try again.');
+    } finally {
+      setReAuthLoading(false);
+    }
   };
 
   const handleSessionLogout = () => {
     localStorage.removeItem('npdms_auth_user');
     localStorage.removeItem('npdms_auth_token');
-    setCurrentUser(null); setSessionExpired(false); setReAuthPw('');
+    localStorage.removeItem('npdms_last_activity');
+    setCurrentUser(null); setSessionExpired(false); setReAuthPw(''); setShowReAuthPw(false); setReAuthError('');
   };
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -239,6 +293,11 @@ export default function App() {
   }, []);
 
   const handleLoginSuccess = (user) => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    lastSavedActivityRef.current = now;
+    try { localStorage.setItem('npdms_last_activity', String(now)); } catch {}
+    setSessionExpired(false);
     setCurrentUser(user);
     if (user.facility_id && facilities.length > 0) {
       const userFac = facilities.find(f => f.id === user.facility_id);
@@ -267,6 +326,8 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('npdms_auth_user');
     localStorage.removeItem('npdms_auth_token');
+    localStorage.removeItem('npdms_last_activity');
+    setSessionExpired(false);
     setCurrentUser(null);
   };
 
@@ -684,22 +745,25 @@ export default function App() {
       {sessionExpired && currentUser && (
         <div className="fixed inset-0 z-[200] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl p-7 w-full max-w-sm shadow-2xl space-y-5 animate-in zoom-in-95 duration-200">
-            {/* Icon + heading */}
+            {/* System Badge + Lock heading */}
             <div className="text-center space-y-2">
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/25">
+                NPDMS · National Patient Data Management System
+              </div>
               <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto">
                 <Lock className="w-7 h-7 text-amber-400" />
               </div>
               <h3 className="text-base font-black text-white">Session Locked</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Your session was locked after <span className="text-amber-400 font-bold">20 minutes</span> of inactivity.<br />
-                Please re-enter your password to continue.
+                Locked after <span className="text-amber-400 font-bold">20 minutes</span> of inactivity.<br />
+                Re-enter your password to resume work.
               </p>
             </div>
 
             {/* User info */}
             <div className="bg-slate-800/60 border border-slate-700 rounded-xl px-4 py-3 text-xs text-slate-300 space-y-0.5">
               <div className="font-bold text-white">{currentUser.full_name}</div>
-              <div className="text-slate-500">{currentUser.role?.replace(/_/g, ' ')} · {currentUser.username}</div>
+              <div className="text-slate-400">{currentUser.role?.replace(/_/g, ' ')} · <span className="font-mono text-sky-300">{currentUser.username}</span></div>
             </div>
 
             {/* Re-auth form */}
@@ -707,13 +771,21 @@ export default function App() {
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
                 <input
-                  type="password"
+                  type={showReAuthPw ? 'text' : 'password'}
                   value={reAuthPw}
-                  onChange={e => setReAuthPw(e.target.value)}
+                  onChange={e => { setReAuthPw(e.target.value); if (reAuthError) setReAuthError(''); }}
                   placeholder="Enter your password"
                   autoFocus
-                  className="w-full pl-10 pr-4 py-3 bg-slate-800 border border-slate-700 rounded-xl text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/40 transition"
+                  className="w-full pl-10 pr-10 py-3 bg-slate-800 border border-slate-700 rounded-xl text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/40 transition"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowReAuthPw(p => !p)}
+                  aria-label="Toggle password visibility"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                >
+                  {showReAuthPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
               {reAuthError && (
                 <div className="text-xs text-rose-400 flex items-center gap-1.5 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
@@ -738,7 +810,7 @@ export default function App() {
               onClick={handleSessionLogout}
               className="w-full text-center text-xs text-slate-500 hover:text-rose-400 transition cursor-pointer pt-1"
             >
-              Sign out completely
+              Sign out &amp; switch account
             </button>
           </div>
         </div>

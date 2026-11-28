@@ -3,6 +3,8 @@ const express = require('express');
 const cors = require('cors');
 const { db, initDatabase } = require('./database');
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const { sendOtp, sendSecurityAlert, getSmsLogs } = require('./sms');
 const {
   startBackgroundJobs,
@@ -43,6 +45,72 @@ initDatabase();
 // Set AT_USERNAME + AT_API_KEY in .env to enable real SMS delivery
 // =============================================================
 const IS_SIM_MODE = !(process.env.AT_USERNAME && process.env.AT_API_KEY) || process.env.AT_SANDBOX === 'true';
+
+// =============================================================
+// AUTH HELPERS: Password verification + stateless HMAC OTP tokens
+// =============================================================
+const AUTH_TOKEN_SECRET = process.env.JWT_SECRET || 'npdms-ethiopia-moh-spine-2026-secret';
+const SEED_PLACEHOLDER_HASH = '$2a$10$wT3G0kLwNq2Yg9XQ4jW4u.7W7Qe9xQyC8gO.oZf7y7o9R.0W8t8uG';
+
+function verifyUserPassword(plainPassword, storedHash) {
+  if (!plainPassword || typeof plainPassword !== 'string' || !storedHash) return false;
+  if (storedHash === SEED_PLACEHOLDER_HASH) {
+    return plainPassword === 'demo123';
+  }
+  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$') || storedHash.startsWith('$2y$')) {
+    try {
+      return bcrypt.compareSync(plainPassword, storedHash);
+    } catch {
+      return false;
+    }
+  }
+  return plainPassword === storedHash;
+}
+
+function sha256Hex(val) {
+  return crypto.createHash('sha256').update(String(val)).digest('hex');
+}
+
+// Hex-only HMAC challenge token (never contains '--' or symbols so WAF SQLi check stays clean,
+// and persists OTP verification seamlessly across Vercel serverless containers)
+function createChallengeToken(payload) {
+  const payloadHex = Buffer.from(JSON.stringify(payload), 'utf8').toString('hex');
+  const sigHex = crypto.createHmac('sha256', AUTH_TOKEN_SECRET).update(payloadHex).digest('hex');
+  return `${payloadHex}.${sigHex}`;
+}
+
+function verifyChallengeToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadHex, sigHex] = parts;
+  if (!/^[0-9a-f]+$/i.test(payloadHex) || !/^[0-9a-f]+$/i.test(sigHex)) return null;
+  const expectedSig = crypto.createHmac('sha256', AUTH_TOKEN_SECRET).update(payloadHex).digest('hex');
+  try {
+    const a = Buffer.from(sigHex, 'hex');
+    const b = Buffer.from(expectedSig, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const decoded = JSON.parse(Buffer.from(payloadHex, 'hex').toString('utf8'));
+    if (decoded.exp && Date.now() > decoded.exp) return { expired: true };
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function signSessionToken(user) {
+  return jwt.sign(
+    { id: user.id, username: user.username, role: user.role, facility_id: user.facility_id },
+    AUTH_TOKEN_SECRET,
+    { expiresIn: '12h' }
+  );
+}
+
+function stripSensitiveUser(user) {
+  if (!user) return user;
+  const { password_hash, ...safeUser } = user;
+  return safeUser;
+}
 
 // In-memory Quarantined IP list (IP -> expiry epoch ms)
 const quarantinedIPs = new Map();
@@ -245,6 +313,7 @@ const authLimiter = rateLimit({
   }
 });
 app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/reauth', authLimiter);
 app.use('/api/auth/fayda-otp', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
@@ -459,15 +528,19 @@ app.post('/api/auth/login', (req, res) => {
   if (!username) {
     return res.status(400).json({ error: 'Username, Email, or Professional ID is required.' });
   }
+  if (!password) {
+    return res.status(400).json({ error: 'Password is required.' });
+  }
 
   const cleanUser = username.trim();
-  let user = db.prepare(`
-    SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
+  const userQuery = `
+    SELECT u.id, u.username, u.password_hash, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
            f.name as facility_name, f.code as facility_code, f.region as facility_region
     FROM users u
     LEFT JOIN facilities f ON u.facility_id = f.id
     WHERE (LOWER(u.username) = LOWER(?) OR LOWER(u.email) = LOWER(?) OR u.professional_id = ?) AND u.is_active = 1
-  `).get(cleanUser, cleanUser, cleanUser);
+  `;
+  let user = db.prepare(userQuery).get(cleanUser, cleanUser, cleanUser);
 
   // If user not found, check if users table is empty; if so, auto-seed and retry once
   if (!user) {
@@ -477,13 +550,7 @@ app.post('/api/auth/login', (req, res) => {
         console.log('Zero users in database on login attempt. Executing auto-seed...');
         const { seedDatabase } = require('./seed');
         seedDatabase();
-        user = db.prepare(`
-          SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
-                 f.name as facility_name, f.code as facility_code, f.region as facility_region
-          FROM users u
-          LEFT JOIN facilities f ON u.facility_id = f.id
-          WHERE (LOWER(u.username) = LOWER(?) OR LOWER(u.email) = LOWER(?) OR u.professional_id = ?) AND u.is_active = 1
-        `).get(cleanUser, cleanUser, cleanUser);
+        user = db.prepare(userQuery).get(cleanUser, cleanUser, cleanUser);
       }
     } catch (e) {
       console.warn('Auto-seed attempt failed:', e.message);
@@ -496,30 +563,52 @@ app.post('/api/auth/login', (req, res) => {
     });
   }
 
+  if (!verifyUserPassword(password, user.password_hash)) {
+    recordAudit(
+      user.id, user.full_name, user.role, user.facility_id, null,
+      'USER_LOGIN_FAILED', 'AUTHENTICATION',
+      `Failed password attempt for user ${user.username}`
+    );
+    return res.status(401).json({
+      error: 'Incorrect password. Please check your password and try again.'
+    });
+  }
+
+  const safeUser = stripSensitiveUser(user);
+
   // Facility context override if provided
-  if (facility_id && facility_id !== user.facility_id) {
+  if (facility_id && facility_id !== safeUser.facility_id) {
     const targetFac = db.prepare('SELECT id, name, code, region FROM facilities WHERE id = ?').get(facility_id);
     if (targetFac) {
-      user.facility_id = targetFac.id;
-      user.facility_name = targetFac.name;
-      user.facility_code = targetFac.code;
-      user.facility_region = targetFac.region;
+      safeUser.facility_id = targetFac.id;
+      safeUser.facility_name = targetFac.name;
+      safeUser.facility_code = targetFac.code;
+      safeUser.facility_region = targetFac.region;
     }
   }
 
   // ── 2FA: Require OTP for HIGH-PRIVILEGE roles ───────────────────────
   const ROLES_REQUIRING_2FA = ['SYSTEM_ADMIN', 'FACILITY_ADMIN', 'DOCTOR'];
-  const requires2FA = ROLES_REQUIRING_2FA.includes(user.role);
+  const requires2FA = ROLES_REQUIRING_2FA.includes(safeUser.role);
 
   if (requires2FA) {
     // Generate a 6-digit 2FA OTP, valid 10 minutes
     const otp2fa = Math.floor(100000 + Math.random() * 900000).toString();
     const expires = Date.now() + 10 * 60 * 1000;
-    twoFaStore.set(user.id, { otp: otp2fa, expiresAt: expires, user });
+    twoFaStore.set(safeUser.id, { otp: otp2fa, expiresAt: expires, user: safeUser });
+
+    // Stateless HMAC challenge token (persists across serverless containers)
+    const challengeToken = createChallengeToken({
+      uid: safeUser.id,
+      fid: safeUser.facility_id,
+      otpHash: sha256Hex(otp2fa),
+      purpose: '2FA',
+      exp: expires
+    });
 
     // Send OTP via SMS gateway
-    const phone = user.phone || '+251911000000';
-    sendOtp(phone, otp2fa, user.full_name).catch(err =>
+    const phone = safeUser.phone || '+251911000000';
+    sendOtp(phone, otp2fa, safeUser.full_name).catch(err =>
       console.error('[2FA SMS] Error:', err.message)
     );
 
@@ -527,13 +616,14 @@ app.post('/api/auth/login', (req, res) => {
       ? phone.slice(0, 4) + ' ••• ' + phone.slice(-4)
       : '+251 ••• ••••';
 
-    recordAudit(user.id, user.full_name, user.role, user.facility_id, null, 'USER_LOGIN_2FA_REQUIRED', 'AUTHENTICATION', `2FA OTP sent to ${masked} for high-privilege role ${user.role}`);
+    recordAudit(safeUser.id, safeUser.full_name, safeUser.role, safeUser.facility_id, null, 'USER_LOGIN_2FA_REQUIRED', 'AUTHENTICATION', `2FA OTP sent to ${masked} for high-privilege role ${safeUser.role}`);
 
     return res.json({
       success: true,
       requires2FA: true,
-      userId: user.id,
+      userId: safeUser.id,
       maskedPhone: masked,
+      challengeToken,
       ...(IS_SIM_MODE ? { demoOtp: otp2fa, smsMode: 'SIMULATED' } : { smsMode: 'LIVE' }),
       message: `Two-factor verification code sent to your registered Ethio Telecom number.`
     });
@@ -542,20 +632,80 @@ app.post('/api/auth/login', (req, res) => {
 
   // Audit successful login
   recordAudit(
-    user.id,
-    user.full_name,
-    user.role,
-    user.facility_id,
+    safeUser.id,
+    safeUser.full_name,
+    safeUser.role,
+    safeUser.facility_id,
     null,
     'USER_LOGIN',
     'AUTHENTICATION',
-    `User ${user.full_name} (${user.role}) successfully authenticated into facility ${user.facility_name || user.facility_id}`
+    `User ${safeUser.full_name} (${safeUser.role}) successfully authenticated into facility ${safeUser.facility_name || safeUser.facility_id}`
   );
 
   res.json({
     success: true,
-    user,
-    token: 'jwt-npdms-token-' + crypto.randomUUID()
+    user: safeUser,
+    token: signSessionToken(safeUser)
+  });
+});
+
+// POST /api/auth/reauth — Re-authenticate with password after 20-minute inactivity lock
+app.post('/api/auth/reauth', (req, res) => {
+  const { user_id, username, password, facility_id } = req.body;
+  if (!password) {
+    return res.status(400).json({ error: 'Please enter your password to unlock your session.' });
+  }
+  if (!user_id && !username) {
+    return res.status(400).json({ error: 'User session identity is missing. Please sign out and log in again.' });
+  }
+
+  let user = null;
+  if (user_id) {
+    user = db.prepare(`
+      SELECT u.id, u.username, u.password_hash, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
+             f.name as facility_name, f.code as facility_code, f.region as facility_region
+      FROM users u
+      LEFT JOIN facilities f ON u.facility_id = f.id
+      WHERE u.id = ? AND u.is_active = 1
+    `).get(user_id);
+  }
+  if (!user && username) {
+    const clean = username.trim();
+    user = db.prepare(`
+      SELECT u.id, u.username, u.password_hash, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
+             f.name as facility_name, f.code as facility_code, f.region as facility_region
+      FROM users u
+      LEFT JOIN facilities f ON u.facility_id = f.id
+      WHERE LOWER(u.username) = LOWER(?) AND u.is_active = 1
+    `).get(clean);
+  }
+
+  if (!user) {
+    return res.status(401).json({ error: 'Active staff account not found. Please sign in again.' });
+  }
+
+  if (!verifyUserPassword(password, user.password_hash)) {
+    recordAudit(user.id, user.full_name, user.role, user.facility_id, null, 'SESSION_REAUTH_FAILED', 'AUTHENTICATION', 'Failed password attempt on 20-minute lock screen');
+    return res.status(401).json({ error: 'Incorrect password. Please try again.' });
+  }
+
+  const safeUser = stripSensitiveUser(user);
+  if (facility_id && facility_id !== safeUser.facility_id) {
+    const targetFac = db.prepare('SELECT id, name, code, region FROM facilities WHERE id = ?').get(facility_id);
+    if (targetFac) {
+      safeUser.facility_id = targetFac.id;
+      safeUser.facility_name = targetFac.name;
+      safeUser.facility_code = targetFac.code;
+      safeUser.facility_region = targetFac.region;
+    }
+  }
+
+  recordAudit(safeUser.id, safeUser.full_name, safeUser.role, safeUser.facility_id, null, 'SESSION_UNLOCKED', 'AUTHENTICATION', `User ${safeUser.full_name} unlocked terminal session after inactivity timeout`);
+
+  res.json({
+    success: true,
+    user: safeUser,
+    token: signSessionToken(safeUser)
   });
 });
 
@@ -566,69 +716,134 @@ const twoFaStore = new Map(); // userId → { otp, expiresAt, user }
 
 // POST /api/auth/2fa/verify — submit OTP to complete login
 app.post('/api/auth/2fa/verify', (req, res) => {
-  const { user_id, otp } = req.body;
-  if (!user_id || !otp) {
-    return res.status(400).json({ error: 'user_id and otp are required.' });
+  const { user_id, otp, challenge_token } = req.body;
+  const cleanOtp = String(otp || '').trim();
+  if (!user_id || !cleanOtp) {
+    return res.status(400).json({ error: 'Please enter the 6-digit verification code sent to your phone.' });
   }
 
+  let verifiedUser = null;
   const record = twoFaStore.get(user_id);
-  if (!record) {
-    return res.status(401).json({ error: '2FA session expired or not found. Please login again.' });
-  }
 
-  if (Date.now() > record.expiresAt) {
+  if (record) {
+    if (Date.now() > record.expiresAt) {
+      twoFaStore.delete(user_id);
+      return res.status(401).json({ error: '2FA code expired. Please request a new code or log in again.' });
+    }
+    if (record.otp !== cleanOtp) {
+      broadcastThreatToGovernance({
+        threat_type: 'BRUTE_FORCE',
+        severity: 'HIGH',
+        source_ip: req.ip || '0.0.0.0',
+        endpoint: '/api/auth/2fa/verify',
+        method: 'POST',
+        user_agent: req.headers['user-agent'] || '',
+        payload_snippet: `Invalid 2FA OTP for user_id: ${user_id}`,
+        action_taken: 'BLOCKED_401'
+      });
+      return res.status(401).json({ error: 'Invalid verification code. Please check and try again.' });
+    }
     twoFaStore.delete(user_id);
-    return res.status(401).json({ error: '2FA code expired. Please login again to receive a new code.' });
+    verifiedUser = stripSensitiveUser(record.user);
+  } else if (challenge_token) {
+    // Stateless HMAC challenge verification fallback (for serverless multi-instance resilience)
+    const decoded = verifyChallengeToken(challenge_token);
+    if (!decoded) {
+      return res.status(401).json({ error: '2FA session expired or invalid. Please log in again.' });
+    }
+    if (decoded.expired) {
+      return res.status(401).json({ error: '2FA code expired. Please log in again to receive a new code.' });
+    }
+    if (decoded.purpose !== '2FA' || decoded.uid !== user_id) {
+      return res.status(401).json({ error: '2FA challenge mismatch. Please log in again.' });
+    }
+    if (sha256Hex(cleanOtp) !== decoded.otpHash) {
+      return res.status(401).json({ error: 'Invalid verification code. Please check and try again.' });
+    }
+    const dbUser = db.prepare(`
+      SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
+             f.name as facility_name, f.code as facility_code, f.region as facility_region
+      FROM users u
+      LEFT JOIN facilities f ON u.facility_id = f.id
+      WHERE u.id = ? AND u.is_active = 1
+    `).get(user_id);
+    if (!dbUser) {
+      return res.status(401).json({ error: 'User account not found or inactive.' });
+    }
+    if (decoded.fid && decoded.fid !== dbUser.facility_id) {
+      const targetFac = db.prepare('SELECT id, name, code, region FROM facilities WHERE id = ?').get(decoded.fid);
+      if (targetFac) {
+        dbUser.facility_id = targetFac.id;
+        dbUser.facility_name = targetFac.name;
+        dbUser.facility_code = targetFac.code;
+        dbUser.facility_region = targetFac.region;
+      }
+    }
+    verifiedUser = stripSensitiveUser(dbUser);
+  } else {
+    return res.status(401).json({ error: '2FA session expired or not found. Please log in again.' });
   }
 
-  if (record.otp !== otp.trim()) {
-    // Log failed 2FA attempt as security event
-    broadcastThreatToGovernance({
-      threat_type: 'BRUTE_FORCE',
-      severity: 'HIGH',
-      source_ip: req.ip || '0.0.0.0',
-      endpoint: '/api/auth/2fa/verify',
-      method: 'POST',
-      user_agent: req.headers['user-agent'] || '',
-      payload_snippet: `Invalid 2FA OTP for user_id: ${user_id}`,
-      action_taken: 'BLOCKED_401'
-    });
-    return res.status(401).json({ error: 'Invalid verification code. Please try again.' });
-  }
-
-  // OTP correct — complete login
-  twoFaStore.delete(user_id);
-  const { user } = record;
-
-  recordAudit(user.id, user.full_name, user.role, user.facility_id, null, 'USER_LOGIN', 'AUTHENTICATION', `2FA verified — ${user.full_name} (${user.role}) completed two-factor authentication`);
+  recordAudit(verifiedUser.id, verifiedUser.full_name, verifiedUser.role, verifiedUser.facility_id, null, 'USER_LOGIN', 'AUTHENTICATION', `2FA verified — ${verifiedUser.full_name} (${verifiedUser.role}) completed two-factor authentication`);
 
   res.json({
     success: true,
     requires2FA: false,
-    user,
-    token: 'jwt-npdms-2fa-' + crypto.randomUUID(),
+    user: verifiedUser,
+    token: signSessionToken(verifiedUser),
     message: 'Two-factor authentication successful. Access granted.'
   });
 });
 
 // POST /api/auth/2fa/resend — resend OTP for active 2FA session
 app.post('/api/auth/2fa/resend', (req, res) => {
-  const { user_id } = req.body;
+  const { user_id, facility_id } = req.body;
   if (!user_id) return res.status(400).json({ error: 'user_id is required.' });
 
-  const record = twoFaStore.get(user_id);
-  if (!record) return res.status(404).json({ error: '2FA session not found. Please login again.' });
+  let user = twoFaStore.get(user_id)?.user || null;
+  if (!user) {
+    user = db.prepare(`
+      SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
+             f.name as facility_name, f.code as facility_code, f.region as facility_region
+      FROM users u
+      LEFT JOIN facilities f ON u.facility_id = f.id
+      WHERE u.id = ? AND u.is_active = 1
+    `).get(user_id);
+    if (user && facility_id && facility_id !== user.facility_id) {
+      const targetFac = db.prepare('SELECT id, name, code, region FROM facilities WHERE id = ?').get(facility_id);
+      if (targetFac) {
+        user.facility_id = targetFac.id;
+        user.facility_name = targetFac.name;
+        user.facility_code = targetFac.code;
+        user.facility_region = targetFac.region;
+      }
+    }
+  }
+  if (!user) return res.status(404).json({ error: '2FA session not found. Please log in again.' });
 
   const otp2fa = Math.floor(100000 + Math.random() * 900000).toString();
-  record.otp = otp2fa;
-  record.expiresAt = Date.now() + 10 * 60 * 1000;
-  twoFaStore.set(user_id, record);
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+  twoFaStore.set(user_id, { otp: otp2fa, expiresAt, user });
 
-  const phone = record.user.phone || '+251911000000';
-  sendOtp(phone, otp2fa, record.user.full_name).catch(() => {});
+  const challengeToken = createChallengeToken({
+    uid: user.id,
+    fid: user.facility_id,
+    otpHash: sha256Hex(otp2fa),
+    purpose: '2FA',
+    exp: expiresAt
+  });
+
+  const phone = user.phone || '+251911000000';
+  sendOtp(phone, otp2fa, user.full_name).catch(() => {});
 
   const masked = phone.length >= 7 ? phone.slice(0, 4) + ' ••• ' + phone.slice(-4) : phone;
-  res.json({ success: true, maskedPhone: masked, ...(IS_SIM_MODE ? { demoOtp: otp2fa, smsMode: 'SIMULATED' } : { smsMode: 'LIVE' }), message: 'New verification code sent.' });
+  res.json({
+    success: true,
+    maskedPhone: masked,
+    challengeToken,
+    ...(IS_SIM_MODE ? { demoOtp: otp2fa, smsMode: 'SIMULATED' } : { smsMode: 'LIVE' }),
+    message: 'New verification code sent.'
+  });
 });
 
 // -------------------------------------------------------------
@@ -696,6 +911,15 @@ app.post('/api/auth/fayda-otp/send', (req, res) => {
 
   faydaOtpStore.set(cleanFin, { otp, expiresAt, userId: user.id, user });
 
+  const challengeToken = createChallengeToken({
+    uid: user.id,
+    fin: cleanFin,
+    fid: facility_id || user.facility_id,
+    otpHash: sha256Hex(otp),
+    purpose: 'FAYDA_OTP',
+    exp: expiresAt
+  });
+
   // Use the matched staff user's DB phone (Fayda registry phone belongs to the citizen, not the staff)
   const rawPhone = user.phone || '+251911234567';
   const masked = rawPhone.length >= 7
@@ -714,6 +938,7 @@ app.post('/api/auth/fayda-otp/send', (req, res) => {
     success: true,
     message: 'OTP sent to your registered Ethio Telecom number.',
     maskedPhone: masked,
+    challengeToken,
     smsMode: IS_SIM_MODE ? 'SIMULATED' : 'LIVE',
     ...(IS_SIM_MODE ? { demoOtp: otp } : {}),
     expiresInMinutes: 10
@@ -725,26 +950,54 @@ app.post('/api/auth/fayda-otp/send', (req, res) => {
 // POST /api/auth/fayda-otp/verify
 // -------------------------------------------------------------
 app.post('/api/auth/fayda-otp/verify', (req, res) => {
-  const { fayda_fin, otp, biometric_verified, facility_id } = req.body;
-  if (!fayda_fin || !otp) {
-    return res.status(400).json({ error: 'FIN and OTP are required.' });
+  const { fayda_fin, otp, biometric_verified, facility_id, challenge_token } = req.body;
+  const cleanFin = String(fayda_fin || '').trim();
+  const cleanOtp = String(otp || '').trim();
+  if (!cleanFin || !cleanOtp) {
+    return res.status(400).json({ error: 'FIN and 6-digit OTP are required.' });
   }
 
-  const record = faydaOtpStore.get(fayda_fin.trim());
-  if (!record) {
+  let user = null;
+  const record = faydaOtpStore.get(cleanFin);
+
+  if (record) {
+    if (Date.now() > record.expiresAt) {
+      faydaOtpStore.delete(cleanFin);
+      return res.status(400).json({ error: 'OTP has expired. Please request a new code.' });
+    }
+    if (record.otp !== cleanOtp) {
+      return res.status(401).json({ error: 'Invalid OTP. Please check and try again.' });
+    }
+    faydaOtpStore.delete(cleanFin);
+    user = stripSensitiveUser({ ...record.user });
+  } else if (challenge_token) {
+    const decoded = verifyChallengeToken(challenge_token);
+    if (!decoded) {
+      return res.status(400).json({ error: 'OTP session not found or invalid. Please request a new code.' });
+    }
+    if (decoded.expired) {
+      return res.status(400).json({ error: 'OTP has expired. Please request a new code.' });
+    }
+    if (decoded.purpose !== 'FAYDA_OTP' || decoded.fin !== cleanFin) {
+      return res.status(400).json({ error: 'Fayda FIN verification mismatch. Please request a new code.' });
+    }
+    if (sha256Hex(cleanOtp) !== decoded.otpHash) {
+      return res.status(401).json({ error: 'Invalid OTP. Please check and try again.' });
+    }
+    const dbUser = db.prepare(`
+      SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.professional_id, u.email, u.phone,
+             f.name as facility_name, f.code as facility_code, f.region as facility_region
+      FROM users u
+      LEFT JOIN facilities f ON u.facility_id = f.id
+      WHERE u.id = ? AND u.is_active = 1
+    `).get(decoded.uid);
+    if (!dbUser) {
+      return res.status(404).json({ error: 'Practitioner account not found.' });
+    }
+    user = stripSensitiveUser(dbUser);
+  } else {
     return res.status(400).json({ error: 'OTP not found. Please request a new code.' });
   }
-  if (Date.now() > record.expiresAt) {
-    faydaOtpStore.delete(fayda_fin.trim());
-    return res.status(400).json({ error: 'OTP has expired. Please request a new code.' });
-  }
-  if (record.otp !== otp.trim()) {
-    return res.status(401).json({ error: 'Invalid OTP. Please check and try again.' });
-  }
-
-  // OTP valid — clean up and build session
-  faydaOtpStore.delete(fayda_fin.trim());
-  const user = { ...record.user };
 
   // Facility context override
   if (facility_id && facility_id !== user.facility_id) {
@@ -760,7 +1013,7 @@ app.post('/api/auth/fayda-otp/verify', (req, res) => {
   recordAudit(
     user.id, user.full_name, user.role, user.facility_id, null,
     'FAYDA_OTP_LOGIN', 'AUTHENTICATION',
-    `Authenticated via Fayda FIN + OTP (FIN: ${fayda_fin}, Biometrics: ${biometric_verified ? 'VERIFIED' : 'OTP_ONLY'})`
+    `Authenticated via Fayda FIN + OTP (FIN: ${cleanFin}, Biometrics: ${biometric_verified ? 'VERIFIED' : 'OTP_ONLY'})`
   );
 
   res.json({
@@ -768,7 +1021,7 @@ app.post('/api/auth/fayda-otp/verify', (req, res) => {
     user,
     fayda_verified: true,
     auth_method: biometric_verified ? 'FAYDA_BIOMETRIC_OTP' : 'FAYDA_OTP',
-    token: 'jwt-npdms-fayda-' + crypto.randomUUID()
+    token: signSessionToken(user)
   });
 });
 
@@ -851,6 +1104,14 @@ app.post('/api/auth/forgot-password/request-otp', (req, res) => {
     phone: user.phone || '+251-91-123-4567'
   });
 
+  const challengeToken = createChallengeToken({
+    uid: user.id,
+    uname: user.username.toLowerCase(),
+    otpHash: sha256Hex(otp),
+    purpose: 'FORGOT_PW',
+    exp: expiresAt
+  });
+
   // Record simulated Ethio Telecom SMS notification
   try {
     const notifId = 'SMS-' + crypto.randomUUID().slice(0, 8).toUpperCase();
@@ -882,21 +1143,31 @@ app.post('/api/auth/forgot-password/request-otp', (req, res) => {
     username: user.username,
     full_name: user.full_name,
     maskedPhone,
+    challengeToken,
     ...(IS_SIM_MODE ? { demoOtp: otp, smsMode: 'SIMULATED' } : { smsMode: 'LIVE' }),
   });
 });
 
 app.post('/api/auth/forgot-password/reset', (req, res) => {
-  const { identifier, otp, new_password } = req.body;
+  const { identifier, otp, new_password, challenge_token } = req.body;
   if (!identifier || !otp || !new_password) {
     return res.status(400).json({ error: 'Identifier, verification code, and new password are required.' });
   }
 
   const clean = identifier.trim().toLowerCase();
+  const cleanOtp = String(otp).trim();
   const resetRecord = passwordResetOtps.get(clean);
 
-  // Validate OTP (match issued OTP or test demo code 123456)
-  const isValidOtp = (resetRecord && resetRecord.otp === otp.trim()) || otp.trim() === '123456';
+  // Validate OTP (match issued OTP in memory, stateless challengeToken, or simulation code 123456)
+  let isValidOtp = (resetRecord && Date.now() <= resetRecord.expiresAt && resetRecord.otp === cleanOtp)
+    || (IS_SIM_MODE && cleanOtp === '123456');
+
+  if (!isValidOtp && challenge_token) {
+    const decoded = verifyChallengeToken(challenge_token);
+    if (decoded && !decoded.expired && decoded.purpose === 'FORGOT_PW' && sha256Hex(cleanOtp) === decoded.otpHash) {
+      isValidOtp = true;
+    }
+  }
 
   if (!isValidOtp) {
     return res.status(400).json({ error: 'Invalid or expired 6-digit verification code.' });
@@ -909,7 +1180,8 @@ app.post('/api/auth/forgot-password/reset', (req, res) => {
     return res.status(404).json({ error: 'User record not found.' });
   }
 
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(new_password, user.id);
+  const hashedNewPw = bcrypt.hashSync(new_password, 10);
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashedNewPw, user.id);
   passwordResetOtps.delete(clean);
 
   recordAudit(
