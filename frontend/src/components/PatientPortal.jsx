@@ -5,6 +5,7 @@ import {
   Building2, User, Download, Heart, QrCode, Printer, Shield
 } from 'lucide-react';
 import DigitalHealthCardModal from './DigitalHealthCardModal';
+import { apiFetch } from '../api';
 
 export default function PatientPortal({
   currentUser, t
@@ -42,13 +43,21 @@ export default function PatientPortal({
 
   const handleDownloadFullRecord = async () => {
     try {
-      const res = await fetch(`/api/patients/${targetPatientId}/full-record?format=download`);
+      const res = await apiFetch(`/api/patients/${targetPatientId}/full-record?format=download`, {
+        headers: {
+          'x-user-id': currentUser?.id || 'PAT-PORTAL',
+          'x-user-name': currentUser?.full_name || `${patientData.first_name} ${patientData.father_name}`,
+          'x-user-role': currentUser?.role || 'PATIENT'
+        }
+      });
       if (!res.ok) throw new Error('Export failed');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${patientData.first_name}_${patientData.father_name}_${patientData.npdms_id}.json`;
+      const legalName = [patientData.first_name, patientData.father_name, patientData.grandfather_name]
+        .filter(Boolean).join('_').replace(/[^a-zA-Z0-9_\-]/g, '_');
+      a.download = `${legalName}_${patientData.npdms_id}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

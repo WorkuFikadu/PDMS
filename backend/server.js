@@ -950,9 +950,10 @@ app.get('/api/patients/:id', (req, res) => {
 
   // Get active medications
   const activeMedications = db.prepare(`
-    SELECT pr.*, f.name as facility_name
+    SELECT pr.*, f.name as facility_name, u.full_name as prescriber_name
     FROM prescriptions pr
     LEFT JOIN facilities f ON pr.facility_id = f.id
+    LEFT JOIN users u ON pr.prescribed_by = u.id
     WHERE pr.patient_id = ? AND pr.status = 'ACTIVE'
     ORDER BY pr.prescribed_at DESC
   `).all(patient.id);
@@ -3070,15 +3071,23 @@ app.get('/api/fhir/Bundle/:patientId', (req, res) => {
 app.get('/api/patients/:id/full-record', (req, res) => {
   try {
     const pid = req.params.id;
-    const patient = db.prepare(
-      'SELECT * FROM patients WHERE id = ? OR npdms_id = ?'
-    ).get(pid, pid);
+    const patient = db.prepare(`
+      SELECT p.*, f.name AS registered_facility_name
+      FROM patients p
+      LEFT JOIN facilities f ON p.created_facility_id = f.id
+      WHERE p.id = ? OR p.npdms_id = ?
+    `).get(pid, pid);
     if (!patient) return res.status(404).json({ error: 'Patient not found' });
 
     // Allergies
-    const allergies = db.prepare(
-      'SELECT * FROM patient_allergies WHERE patient_id = ?'
-    ).all(patient.id);
+    const allergies = db.prepare(`
+      SELECT a.*, f.name AS facility_name, u.full_name AS recorded_by_name
+      FROM allergies a
+      LEFT JOIN facilities f ON a.facility_id = f.id
+      LEFT JOIN users u ON a.recorded_by = u.id
+      WHERE a.patient_id = ?
+      ORDER BY a.recorded_at DESC
+    `).all(patient.id);
 
     // Encounters with vitals/SOAP parsed
     const encounters = db.prepare(`
@@ -3087,71 +3096,70 @@ app.get('/api/patients/:id/full-record', (req, res) => {
       LEFT JOIN users u ON e.provider_id = u.id
       LEFT JOIN facilities f ON e.facility_id = f.id
       WHERE e.patient_id = ?
-      ORDER BY e.encounter_date DESC
+      ORDER BY e.started_at DESC
     `).all(patient.id).map(enc => {
-      let vitals = null, soap = null;
-      try { vitals = enc.vitals_json ? JSON.parse(enc.vitals_json) : null; } catch(e) {}
-      try { soap  = enc.soap_notes  ? JSON.parse(enc.soap_notes)  : null; } catch(e) {}
-      return { ...enc, vitals, soap };
+      let vitals = null, soap_notes = null;
+      try { vitals = enc.vitals_json ? JSON.parse(enc.vitals_json) : null; } catch (e) {}
+      try { soap_notes = enc.soap_notes_json ? JSON.parse(enc.soap_notes_json) : null; } catch (e) {}
+      return { ...enc, vitals, soap_notes };
     });
 
     // Diagnoses
     const diagnoses = db.prepare(`
-      SELECT d.*, u.full_name AS provider_name
+      SELECT d.*, u.full_name AS provider_name, f.name AS facility_name
       FROM diagnoses d
-      LEFT JOIN users u ON d.provider_id = u.id
+      LEFT JOIN encounters e ON d.encounter_id = e.id
+      LEFT JOIN users u ON e.provider_id = u.id
+      LEFT JOIN facilities f ON e.facility_id = f.id
       WHERE d.patient_id = ?
-      ORDER BY d.diagnosis_date DESC
+      ORDER BY d.recorded_at DESC
     `).all(patient.id);
 
     // Prescriptions
     const prescriptions = db.prepare(`
       SELECT p.*, u.full_name AS prescriber_name, f.name AS facility_name
       FROM prescriptions p
-      LEFT JOIN users u ON p.prescriber_id = u.id
+      LEFT JOIN users u ON p.prescribed_by = u.id
       LEFT JOIN facilities f ON p.facility_id = f.id
       WHERE p.patient_id = ?
-      ORDER BY p.prescribed_date DESC
+      ORDER BY p.prescribed_at DESC
     `).all(patient.id);
 
-    // Lab results
+    // Lab investigations
     const labs = db.prepare(`
       SELECT l.*, u.full_name AS ordered_by_name, f.name AS facility_name
-      FROM lab_results l
+      FROM lab_investigations l
       LEFT JOIN users u ON l.ordered_by = u.id
-      LEFT JOIN facilities f ON l.facility_id = f.id
+      LEFT JOIN facilities f ON l.ordered_facility_id = f.id
       WHERE l.patient_id = ?
-      ORDER BY l.collected_at DESC
+      ORDER BY l.ordered_at DESC
     `).all(patient.id);
 
     // Procedures
     const procedures = db.prepare(`
-      SELECT p.*, u.full_name AS performed_by_name, f.name AS facility_name
+      SELECT p.*, u.full_name AS surgeon_name, f.name AS facility_name
       FROM procedures p
-      LEFT JOIN users u ON p.performed_by = u.id
+      LEFT JOIN users u ON p.surgeon_id = u.id
       LEFT JOIN facilities f ON p.facility_id = f.id
       WHERE p.patient_id = ?
-      ORDER BY p.procedure_date DESC
+      ORDER BY p.performed_at DESC
     `).all(patient.id);
 
     // Admissions
     const admissions = db.prepare(`
-      SELECT a.*, f.name AS facility_name,
-             u1.full_name AS admitting_provider_name,
-             u2.full_name AS discharging_provider_name
+      SELECT a.*, f.name AS facility_name, u.full_name AS admitting_doctor_name
       FROM admissions a
       LEFT JOIN facilities f ON a.facility_id = f.id
-      LEFT JOIN users u1 ON a.admitting_provider_id = u1.id
-      LEFT JOIN users u2 ON a.discharging_provider_id = u2.id
+      LEFT JOIN users u ON a.admitting_doctor_id = u.id
       WHERE a.patient_id = ?
-      ORDER BY a.admission_date DESC
+      ORDER BY a.admitted_at DESC
     `).all(patient.id);
 
     // Appointments
     const appointments = db.prepare(`
-      SELECT a.*, u.full_name AS provider_name, f.name AS facility_name
+      SELECT a.*, u.full_name AS doctor_name, f.name AS facility_name
       FROM appointments a
-      LEFT JOIN users u ON a.provider_id = u.id
+      LEFT JOIN users u ON a.doctor_id = u.id
       LEFT JOIN facilities f ON a.facility_id = f.id
       WHERE a.patient_id = ?
       ORDER BY a.appointment_date DESC
@@ -3159,36 +3167,41 @@ app.get('/api/patients/:id/full-record', (req, res) => {
 
     // Referrals
     const referrals = db.prepare(`
-      SELECT r.*, u.full_name AS referring_provider_name,
+      SELECT r.*, u.full_name AS referring_clinician_name,
              f1.name AS from_facility_name, f2.name AS to_facility_name
       FROM referrals r
-      LEFT JOIN users u ON r.referring_provider_id = u.id
+      LEFT JOIN users u ON r.referring_clinician_id = u.id
       LEFT JOIN facilities f1 ON r.from_facility_id = f1.id
       LEFT JOIN facilities f2 ON r.to_facility_id = f2.id
       WHERE r.patient_id = ?
-      ORDER BY r.referral_date DESC
+      ORDER BY r.created_at DESC
     `).all(patient.id);
 
     // Vaccinations
     const vaccinations = db.prepare(`
-      SELECT v.*, u.full_name AS administered_by_name, f.name AS facility_name
+      SELECT v.*, f.name AS facility_name
       FROM vaccinations v
-      LEFT JOIN users u ON v.administered_by = u.id
       LEFT JOIN facilities f ON v.facility_id = f.id
       WHERE v.patient_id = ?
-      ORDER BY v.administration_date DESC
+      ORDER BY v.date_given DESC
     `).all(patient.id);
 
     // Maternal records
     let maternalRecords = [];
     try {
-      maternalRecords = db.prepare(
-        'SELECT * FROM maternal_records WHERE patient_id = ? ORDER BY created_at DESC'
-      ).all(patient.id);
-    } catch(e) {}
+      maternalRecords = db.prepare(`
+        SELECT m.*, u.full_name AS provider_name, f.name AS facility_name
+        FROM maternal_records m
+        LEFT JOIN users u ON m.provider_id = u.id
+        LEFT JOIN facilities f ON m.facility_id = f.id
+        WHERE m.patient_id = ?
+        ORDER BY m.recorded_at DESC
+      `).all(patient.id);
+    } catch (e) {}
 
-    const fullName = [patient.first_name, patient.father_name, patient.grandfather_name]
-      .filter(Boolean).join('_');
+    const legalName = [patient.first_name, patient.father_name, patient.grandfather_name]
+      .filter(Boolean).join(' ');
+    const safeFileName = `${legalName.replace(/[^a-zA-Z0-9_\-]/g, '_')}_${patient.npdms_id}.json`;
 
     const record = {
       metadata: {
@@ -3197,13 +3210,15 @@ app.get('/api/patients/:id/full-record', (req, res) => {
         ministry: 'Federal Ministry of Health - Ethiopia',
         generated_at: new Date().toISOString(),
         npdms_id: patient.npdms_id,
-        patient_name: fullName.replace(/_/g, ' '),
+        fayda_fin: patient.fayda_fin || 'UNLINKED',
+        patient_name: legalName,
+        patient_amharic_name: [patient.first_name_amharic, patient.father_name_amharic].filter(Boolean).join(' ') || null,
         record_summary: {
           allergies: allergies.length,
           encounters: encounters.length,
           diagnoses: diagnoses.length,
           prescriptions: prescriptions.length,
-          lab_results: labs.length,
+          lab_investigations: labs.length,
           procedures: procedures.length,
           admissions: admissions.length,
           appointments: appointments.length,
@@ -3217,7 +3232,7 @@ app.get('/api/patients/:id/full-record', (req, res) => {
       encounters,
       diagnoses,
       prescriptions,
-      lab_results: labs,
+      lab_investigations: labs,
       procedures,
       admissions,
       appointments,
@@ -3226,25 +3241,24 @@ app.get('/api/patients/:id/full-record', (req, res) => {
       maternal_records: maternalRecords
     };
 
-    const { format } = req.query;
-    if (format === 'download') {
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${fullName}_${patient.npdms_id}.json"`
-      );
-    }
-    res.setHeader('Content-Type', 'application/json');
-    res.json(record);
-
     recordAudit(
       req.headers['x-user-id'] || 'USR-INT-01',
-      req.headers['x-user-role'] || 'SYSTEM',
+      req.headers['x-user-name'] || 'Clinician / Export User',
       req.headers['x-user-role'] || 'SYSTEM',
       req.headers['x-facility-id'] || 'FAC-JUMC',
       patient.id,
       'FULL_RECORD_EXPORT',
-      `Full longitudinal record exported for ${patient.npdms_id}`
+      'LONGITUDINAL_RECORD',
+      `Full longitudinal record exported for ${patient.npdms_id}`,
+      req.ip || '127.0.0.1'
     );
+
+    const { format } = req.query;
+    if (format === 'download') {
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.json(record);
   } catch (err) {
     console.error('Full record export error:', err);
     res.status(500).json({ error: 'Failed to export patient record', details: err.message });

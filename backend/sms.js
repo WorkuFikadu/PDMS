@@ -34,6 +34,14 @@ const smsLog = [];
  * @returns {Promise<{success, messageId, cost, status, simulated}>}
  */
 async function sendSms(to, message, options = {}) {
+  if (to && typeof to === 'object') {
+    options = { ...to, patientId: to.patientId || to.patient_id || null, userId: to.userId || to.user_id || null };
+    message = to.message;
+    to = to.to;
+  }
+  if (!to || typeof to !== 'string') {
+    throw new Error('Recipient phone number is required for sendSms');
+  }
   const { type = 'GENERAL', patientId = null, userId = null } = options;
   const timestamp = new Date().toISOString();
   const logEntry = { to, message, type, patientId, userId, timestamp, status: 'PENDING', simulated: false };

@@ -534,6 +534,12 @@ function seedDatabase() {
 
   duplicates.forEach(d => insertDuplicate.run(...d));
 
+  seedPharmacyAndBeds();
+
+  console.log('✅ NPDMS Ethiopian Healthcare Seed Data loaded successfully!');
+}
+
+function seedPharmacyAndBeds() {
   console.log('Seeding pharmacy stock inventory...');
   try {
     const insertMed = db.prepare(`
@@ -577,12 +583,10 @@ function seedDatabase() {
   } catch (err) {
     console.warn('Beds seed note:', err.message);
   }
-
-  console.log('✅ NPDMS Ethiopian Healthcare Seed Data loaded successfully!');
 }
 
 if (require.main === module) {
   seedDatabase();
 }
 
-module.exports = { seedDatabase };
+module.exports = { seedDatabase, seedPharmacyAndBeds };

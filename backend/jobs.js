@@ -59,11 +59,9 @@ async function runAppointmentReminderJob() {
 
       const message = `[NPDMS MOH] Selam ${appt.first_name}, your ${appt.department} appointment at ${appt.facility_name} is on ${appt.appointment_date} at ${appt.appointment_time}. Reason: ${appt.reason}. Ref #${appt.id}`;
       
-      await sendSms({
-        to: appt.phone_number,
-        message,
+      await sendSms(appt.phone_number, message, {
         type: 'APPOINTMENT',
-        patient_id: appt.patient_id
+        patientId: appt.patient_id
       });
       sentCount++;
     }

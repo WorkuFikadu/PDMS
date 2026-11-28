@@ -10,6 +10,7 @@ import AiCopilotModal from './AiCopilotModal';
 import DigitalHealthCardModal from './DigitalHealthCardModal';
 import ClinicalTransferBriefModal from './ClinicalTransferBriefModal';
 import PrintSummaryModal from './PrintSummaryModal';
+import { apiFetch } from '../api';
 
 export default function LongitudinalEHR({
   patientId, currentFacility, currentUser, onRefresh, t
@@ -232,7 +233,8 @@ export default function LongitudinalEHR({
   // Fetch HL7 FHIR Bundle
   const handleExportFhir = async () => {
     try {
-      const res = await fetch(`/api/fhir/Bundle/${patientId}`);
+      const res = await apiFetch(`/api/fhir/Bundle/${patientId}`);
+      if (!res.ok) throw new Error('FHIR export failed');
       const data = await res.json();
       setFhirData(data);
       setShowFhirModal(true);
@@ -243,15 +245,22 @@ export default function LongitudinalEHR({
 
   const handleDownloadFullRecord = async () => {
     try {
-      const res = await fetch(`/api/patients/${patientId}/full-record?format=download`);
+      const res = await apiFetch(`/api/patients/${patientId}/full-record?format=download`, {
+        headers: {
+          'x-user-id': currentUser?.id || 'USR-DOC-01',
+          'x-user-name': currentUser?.full_name || 'Clinician',
+          'x-user-role': currentUser?.role || 'DOCTOR',
+          'x-facility-id': currentFacility?.id || 'FAC-JUMC'
+        }
+      });
       if (!res.ok) throw new Error('Export failed');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const name = [patientData.first_name, patientData.father_name, patientData.npdms_id]
-        .filter(Boolean).join('_');
-      a.download = `${name}.json`;
+      const legalName = [patientData.first_name, patientData.father_name, patientData.grandfather_name]
+        .filter(Boolean).join('_').replace(/[^a-zA-Z0-9_\-]/g, '_');
+      a.download = `${legalName}_${patientData.npdms_id}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

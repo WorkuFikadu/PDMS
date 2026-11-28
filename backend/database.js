@@ -486,6 +486,16 @@ function initDatabase() {
       const { seedDatabase } = require('./seed');
       seedDatabase();
       isSeeding = false;
+    } else {
+      const pharmRow = db.prepare('SELECT count(*) as count FROM pharmacy_inventory').get();
+      const bedRow = db.prepare('SELECT count(*) as count FROM hospital_beds').get();
+      if (!pharmRow || pharmRow.count === 0 || !bedRow || bedRow.count === 0) {
+        isSeeding = true;
+        console.log('Backfilling pharmacy inventory and hospital bed matrix seed data...');
+        const { seedPharmacyAndBeds } = require('./seed');
+        seedPharmacyAndBeds();
+        isSeeding = false;
+      }
     }
   } catch (err) {
     isSeeding = false;
