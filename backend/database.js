@@ -26,6 +26,43 @@ const db = new sqlite3.Database(dbPath, err => {
   if (err) console.error('Database open error:', err);
 });
 
+// Attach a thin async prepare shim mimicking better‑sqlite3 API
+if (!db.prepare) {
+  db.prepare = function (sql) {
+    return {
+      run: (params = []) => new Promise((resolve, reject) => {
+        db.run(sql, params, function (err) {
+          if (err) reject(err);
+          else resolve(this);
+        });
+      }),
+      get: (params = []) => new Promise((resolve, reject) => {
+        db.get(sql, params, (err, row) => {
+          if (err) reject(err);
+          else resolve(row);
+        });
+      }),
+      all: (params = []) => new Promise((resolve, reject) => {
+        db.all(sql, params, (err, rows) => {
+          if (err) reject(err);
+          else resolve(rows);
+        });
+      }),
+      // For statements like PRAGMA that don't need parameters
+      exec: () => new Promise((resolve, reject) => {
+        db.exec(sql, err => {
+          if (err) reject(err);
+          else resolve();
+        });
+      })
+    };
+  };
+}
+
+const db = new sqlite3.Database(dbPath, err => {
+  if (err) console.error('Database open error:', err);
+});
+
 // Enable foreign keys (exec works synchronously for pragma statements)
 db.exec('PRAGMA foreign_keys = ON;');
 
