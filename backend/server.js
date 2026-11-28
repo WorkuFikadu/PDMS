@@ -1,4 +1,4 @@
-// backend/server.js
+﻿// backend/server.js
 const express = require('express');
 const cors = require('cors');
 const { db, initDatabase } = require('./database');
@@ -37,6 +37,12 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // 3. Initialize DB schema on startup (including security_threats table)
 initDatabase();
+
+// =============================================================
+// SMS MODE FLAG — true in simulation/sandbox, false in live SMS production
+// Set AT_USERNAME + AT_API_KEY in .env to enable real SMS delivery
+// =============================================================
+const IS_SIM_MODE = !(process.env.AT_USERNAME && process.env.AT_API_KEY) || process.env.AT_SANDBOX === 'true';
 
 // In-memory Quarantined IP list (IP -> expiry epoch ms)
 const quarantinedIPs = new Map();
@@ -528,7 +534,7 @@ app.post('/api/auth/login', (req, res) => {
       requires2FA: true,
       userId: user.id,
       maskedPhone: masked,
-      demoOtp: otp2fa,  // Remove in production
+      ...(IS_SIM_MODE ? { demoOtp: otp2fa, smsMode: 'SIMULATED' } : { smsMode: 'LIVE' }),
       message: `Two-factor verification code sent to your registered Ethio Telecom number.`
     });
   }
@@ -622,7 +628,7 @@ app.post('/api/auth/2fa/resend', (req, res) => {
   sendOtp(phone, otp2fa, record.user.full_name).catch(() => {});
 
   const masked = phone.length >= 7 ? phone.slice(0, 4) + ' ••• ' + phone.slice(-4) : phone;
-  res.json({ success: true, maskedPhone: masked, demoOtp: otp2fa, message: 'New verification code sent.' });
+  res.json({ success: true, maskedPhone: masked, ...(IS_SIM_MODE ? { demoOtp: otp2fa, smsMode: 'SIMULATED' } : { smsMode: 'LIVE' }), message: 'New verification code sent.' });
 });
 
 // -------------------------------------------------------------
@@ -637,25 +643,46 @@ app.post('/api/auth/fayda-otp/send', (req, res) => {
     return res.status(400).json({ error: 'Fayda National ID (FIN) is required.' });
   }
 
-  // Look up a practitioner (user) registered at this facility or globally
+  const cleanFin = fayda_fin.trim();
+
+  // --- Step 1: Try to match the FIN in the mock Fayda registry (defined later in file, available at runtime) ---
+  const faydaRecord = (typeof MOCK_FAYDA_REGISTRY !== 'undefined') ? MOCK_FAYDA_REGISTRY[cleanFin] : null;
+  const faydaFullName = faydaRecord
+    ? `${faydaRecord.first_name} ${faydaRecord.father_name}`.trim()
+    : null;
+
+  // --- Step 2: Look up the NPDMS staff user: by exact name match, then facility, then global ---
   let user = null;
-  if (facility_id) {
+  if (faydaFullName) {
+    // Best match: staff user whose full_name matches the Fayda-registered name
+    user = db.prepare(`
+      SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.phone, u.email,
+             f.name as facility_name, f.code as facility_code, f.region as facility_region
+      FROM users u
+      LEFT JOIN facilities f ON u.facility_id = f.id
+      WHERE u.full_name = ? AND u.is_active = 1
+      LIMIT 1
+    `).get(faydaFullName);
+  }
+  if (!user && facility_id) {
+    // Fallback: any active user at the given facility
     user = db.prepare(`
       SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.phone, u.email,
              f.name as facility_name, f.code as facility_code, f.region as facility_region
       FROM users u
       LEFT JOIN facilities f ON u.facility_id = f.id
       WHERE u.facility_id = ? AND u.is_active = 1
-      LIMIT 1
+      ORDER BY u.id ASC LIMIT 1
     `).get(facility_id);
   }
   if (!user) {
+    // Last resort: any active user globally
     user = db.prepare(`
       SELECT u.id, u.username, u.full_name, u.role, u.facility_id, u.phone, u.email,
              f.name as facility_name, f.code as facility_code, f.region as facility_region
       FROM users u
       LEFT JOIN facilities f ON u.facility_id = f.id
-      WHERE u.is_active = 1 LIMIT 1
+      WHERE u.is_active = 1 ORDER BY u.id ASC LIMIT 1
     `).get();
   }
 
@@ -667,26 +694,28 @@ app.post('/api/auth/fayda-otp/send', (req, res) => {
   const otp = Math.floor(100000 + Math.random() * 900000).toString();
   const expiresAt = Date.now() + 10 * 60 * 1000;
 
-  faydaOtpStore.set(fayda_fin.trim(), { otp, expiresAt, userId: user.id, user });
+  faydaOtpStore.set(cleanFin, { otp, expiresAt, userId: user.id, user });
 
-  // Mask phone for display
+  // Use the matched staff user's DB phone (Fayda registry phone belongs to the citizen, not the staff)
   const rawPhone = user.phone || '+251911234567';
   const masked = rawPhone.length >= 7
-    ? rawPhone.slice(0, 4) + ' ••• ' + rawPhone.slice(-4)
-    : '+251 ••• ••••';
+    ? rawPhone.slice(0, 4) + ' ... ' + rawPhone.slice(-4)
+    : '+251 ... ....';
 
   // Send OTP via SMS Gateway (AfricasTalking real / simulation fallback)
   sendOtp(rawPhone, otp, user.full_name).catch(err =>
     console.error('[FAYDA-OTP SMS] Gateway error:', err.message)
   );
 
-  console.log(`[FAYDA-OTP] FIN: ${fayda_fin} → OTP: ${otp} → Phone: ${rawPhone}`);
+  console.log('[FAYDA-OTP] FIN:', cleanFin, '=> User:', user.full_name, '=> Phone:', rawPhone,
+    '=> OTP:', IS_SIM_MODE ? otp : '(hidden in live mode)');
 
   res.json({
     success: true,
     message: 'OTP sent to your registered Ethio Telecom number.',
     maskedPhone: masked,
-    demoOtp: otp,          // Demo only — remove in production
+    smsMode: IS_SIM_MODE ? 'SIMULATED' : 'LIVE',
+    ...(IS_SIM_MODE ? { demoOtp: otp } : {}),
     expiresInMinutes: 10
   });
 });
@@ -853,7 +882,7 @@ app.post('/api/auth/forgot-password/request-otp', (req, res) => {
     username: user.username,
     full_name: user.full_name,
     maskedPhone,
-    demoOtp: otp
+    ...(IS_SIM_MODE ? { demoOtp: otp, smsMode: 'SIMULATED' } : { smsMode: 'LIVE' }),
   });
 });
 
@@ -3367,7 +3396,7 @@ app.post('/api/otp/request', (req, res) => {
         message: 'An OTP was already sent to this patient. Please wait for them to provide the code.',
         phone_sent_to: existingPending.phone_number_sent_to,
         expires_at: existingPending.expires_at,
-        demo_otp: existingPending.otp_code // DEMO MODE ONLY — shows OTP in response
+        ...(IS_SIM_MODE ? { demo_otp: existingPending.otp_code, sms_mode: 'SIMULATED' } : { sms_mode: 'LIVE' }),
       });
     }
   }
@@ -3409,12 +3438,12 @@ app.post('/api/otp/request', (req, res) => {
     `OTP generated for cross-hospital record sharing. Requesting facility: ${requesting_facility_id}. OTP sent to ${maskedPhone}.`
   );
 
-  // === SIMULATED SMS DELIVERY ===
-  // In production: integrate Ethiopia's Ethio Telecom SMS Gateway / Fayda Identity Platform notification service
-  console.log(`\n[OTP SERVICE - SIMULATED SMS DELIVERY]`);
-  console.log(`To: ${patient.phone_number} (${patient.first_name} ${patient.father_name})`);
-  console.log(`Message: "NPDMS Ethiopia: Your one-time authorization code for sharing your medical records with ${requesting_user_name} at the requesting hospital is: ${otpCode}. Valid for 10 minutes. Do NOT share this code. If you did not request this, call 8282."`);
-  console.log(`OTP Request ID: ${otpId}\n`);
+  // === SMS DELIVERY (real via AfricasTalking, or simulation fallback) ===
+  const otpMessage = `NPDMS-MOH: Dear ${patient.first_name}, your one-time code for sharing your medical records with ${requesting_user_name || 'a clinician'} is: ${otpCode}. Valid 5 mins. Do NOT share. Queries: 8282.`;
+  sendOtp(patient.phone_number, otpCode, patient.first_name).catch(err =>
+    console.error('[PATIENT-OTP SMS] Gateway error:', err.message)
+  );
+  console.log(`[OTP] ${IS_SIM_MODE ? 'SIMULATED' : 'LIVE'} SMS => ${patient.phone_number} | OTP: ${IS_SIM_MODE ? otpCode : '(hidden)'}`);
 
   res.status(201).json({
     status: 'PENDING',
@@ -3424,10 +3453,12 @@ app.post('/api/otp/request', (req, res) => {
     fayda_status: patient.fayda_status,
     phone_sent_to: maskedPhone,
     expires_at: expiresAt,
+    sms_mode: IS_SIM_MODE ? 'SIMULATED' : 'LIVE',
     message: `A 6-digit OTP has been sent to the patient's verified Fayda-linked mobile number (${maskedPhone}). Ask the patient to provide the code they received.`,
-    // DEMO MODE: expose OTP in response so it can be shown in the UI sandbox
-    demo_otp: otpCode,
-    demo_note: 'In production, the OTP is only sent via SMS and never returned in the API response.'
+    ...(IS_SIM_MODE ? {
+      demo_otp: otpCode,
+      demo_note: 'Simulation mode: OTP shown here. In production (live SMS), it is never returned in the API response.'
+    } : {})
   });
 });
 
