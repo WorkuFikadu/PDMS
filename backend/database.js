@@ -1,5 +1,5 @@
 // backend/database.js
-const { DatabaseSync } = require('node:sqlite');
+const Database = require('better-sqlite3');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -21,7 +21,7 @@ if (isVercel && !fs.existsSync(dbPath)) {
   }
 }
 
-const db = new DatabaseSync(dbPath);
+const db = new Database(dbPath);
 
 // Enable WAL mode and foreign keys for performance and data integrity
 db.exec('PRAGMA foreign_keys = ON;');
