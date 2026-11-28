@@ -534,6 +534,50 @@ function seedDatabase() {
 
   duplicates.forEach(d => insertDuplicate.run(...d));
 
+  console.log('Seeding pharmacy stock inventory...');
+  try {
+    const insertMed = db.prepare(`
+      INSERT OR IGNORE INTO pharmacy_inventory (id, facility_id, medication_name, generic_name, dosage_form, strength, batch_number, quantity_in_stock, min_threshold_alert, unit_cost_etb, expiry_date, storage_location, is_essential, last_restocked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `);
+    const seedMeds = [
+      ['MED-001', 'FAC-JUMC', 'Amoxicillin + Clavulanic Acid', 'Co-amoxiclav', 'TABLET', '625mg', 'ETH-BN-8821', 450, 80, 24.50, '2027-08-30', 'Aisle 2 - Shelf B', 1],
+      ['MED-002', 'FAC-JUMC', 'Amlodipine Besylate', 'Amlodipine', 'TABLET', '5mg', 'ETH-BN-3312', 320, 60, 8.20, '2027-11-15', 'Aisle 1 - Shelf A', 1],
+      ['MED-003', 'FAC-JUMC', 'Metformin HCl', 'Metformin', 'TABLET', '500mg', 'ETH-BN-9044', 600, 100, 5.00, '2028-01-20', 'Aisle 1 - Shelf C', 1],
+      ['MED-004', 'FAC-JUMC', 'Ceftriaxone Sodium Injection', 'Ceftriaxone', 'INJECTION', '1g', 'ETH-BN-1102', 28, 50, 48.00, '2026-12-15', 'Cold Room - Rack 1', 1],
+      ['MED-005', 'FAC-JUMC', 'Artemether + Lumefantrine (Coartem)', 'Artemether-Lumefantrine', 'TABLET', '20/120mg', 'ETH-BN-4491', 180, 50, 15.00, '2027-05-10', 'Aisle 3 - Shelf D', 1],
+      ['MED-006', 'FAC-JUMC', 'Paracetamol Syrup', 'Acetaminophen', 'SYRUP', '120mg/5ml', 'ETH-BN-6701', 95, 30, 18.00, '2027-09-01', 'Pediatric Bay', 1],
+      ['MED-007', 'FAC-JUMC', 'Regular Human Insulin', 'Insulin', 'INJECTION', '100 IU/ml', 'ETH-BN-0912', 15, 40, 160.00, '2026-12-30', 'Vaccine Fridge 2°C-8°C', 1],
+      ['MED-008', 'FAC-JUMC', 'Oxytocin Injection', 'Oxytocin', 'INJECTION', '10 IU/ml', 'ETH-BN-5520', 140, 40, 22.00, '2027-06-30', 'Maternity Store', 1]
+    ];
+    seedMeds.forEach(m => insertMed.run(...m));
+  } catch (err) {
+    console.warn('Medication seed note:', err.message);
+  }
+
+  console.log('Seeding hospital beds...');
+  try {
+    const insertBed = db.prepare(`
+      INSERT OR IGNORE INTO hospital_beds (id, facility_id, ward_name, bed_number, bed_type, status, current_patient_id, admission_id, last_cleaned)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `);
+    const seedBeds = [
+      ['BED-001', 'FAC-JUMC', 'Medical Ward 1', 'MW1-01', 'STANDARD', 'OCCUPIED', 'PAT-001', 'ADM-001'],
+      ['BED-002', 'FAC-JUMC', 'Medical Ward 1', 'MW1-02', 'STANDARD', 'AVAILABLE', null, null],
+      ['BED-003', 'FAC-JUMC', 'Medical Ward 1', 'MW1-03', 'OXYGEN_SUPPORT', 'AVAILABLE', null, null],
+      ['BED-004', 'FAC-JUMC', 'Surgical Ward', 'SW-01', 'STANDARD', 'AVAILABLE', null, null],
+      ['BED-005', 'FAC-JUMC', 'Surgical Ward', 'SW-02', 'STANDARD', 'CLEANING', null, null],
+      ['BED-006', 'FAC-JUMC', 'ICU', 'ICU-01', 'ICU_VENTILATOR', 'AVAILABLE', null, null],
+      ['BED-007', 'FAC-JUMC', 'ICU', 'ICU-02', 'ICU_VENTILATOR', 'AVAILABLE', null, null],
+      ['BED-008', 'FAC-JUMC', 'Maternity Ward', 'MAT-01', 'STANDARD', 'AVAILABLE', null, null],
+      ['BED-009', 'FAC-JUMC', 'Maternity Ward', 'MAT-02', 'STANDARD', 'AVAILABLE', null, null],
+      ['BED-010', 'FAC-JUMC', 'Emergency Resus Bay', 'ER-01', 'OXYGEN_SUPPORT', 'AVAILABLE', null, null]
+    ];
+    seedBeds.forEach(b => insertBed.run(...b));
+  } catch (err) {
+    console.warn('Beds seed note:', err.message);
+  }
+
   console.log('✅ NPDMS Ethiopian Healthcare Seed Data loaded successfully!');
 }
 

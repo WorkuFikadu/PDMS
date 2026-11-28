@@ -2,15 +2,20 @@
 import React, { useState, useEffect } from 'react';
 import {
   Pill, CheckCircle2, AlertOctagon, User, Building2, Clock,
-  Search, ShieldAlert, Sparkles, Filter
+  Search, ShieldAlert, Sparkles, Filter, Package, AlertTriangle, RefreshCw, PlusCircle
 } from 'lucide-react';
 
 export default function PharmacyModule({
   currentFacility, currentUser, t
 }) {
+  const [activeTab, setActiveTab] = useState('queue'); // 'queue' | 'inventory'
   const [queue, setQueue] = useState([]);
+  const [inventory, setInventory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
   const [filterPatient, setFilterPatient] = useState('');
+  const [filterStock, setFilterStock] = useState('');
+  const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [dispensingId, setDispensingId] = useState(null);
 
   // Quick Safety Test Simulator in Pharmacy
@@ -32,9 +37,28 @@ export default function PharmacyModule({
     }
   };
 
+  const fetchInventory = async () => {
+    setInventoryLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (currentFacility?.id) params.append('facility_id', currentFacility.id);
+      if (onlyLowStock) params.append('low_stock', 'true');
+      const res = await fetch(`/api/pharmacy/inventory?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        setInventory(data);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setInventoryLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchPharmacyQueue();
-  }, [currentFacility]);
+    fetchInventory();
+  }, [currentFacility, onlyLowStock]);
 
   const handleDispense = async (prescriptionId) => {
     setDispensingId(prescriptionId);
@@ -87,31 +111,184 @@ export default function PharmacyModule({
     item.npdms_id.toLowerCase().includes(filterPatient.toLowerCase())
   );
 
+  const filteredInventory = inventory.filter(item =>
+    item.medication_name.toLowerCase().includes(filterStock.toLowerCase()) ||
+    (item.generic_name && item.generic_name.toLowerCase().includes(filterStock.toLowerCase())) ||
+    item.batch_number.toLowerCase().includes(filterStock.toLowerCase())
+  );
+
   return (
     <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <Pill className="w-5 h-5 text-indigo-600" />
-            {t.navPharmacy}
-          </h2>
-          <p className="text-xs text-slate-500">
-            Real-time dispensing verification, active drug interactions, and cross-facility allergy safety checks.
-          </p>
-        </div>
+      {/* Top Header & Sub-Tabs */}
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Pill className="w-5 h-5 text-indigo-600" />
+              {t.navPharmacy}
+            </h2>
+            <p className="text-xs text-slate-500">
+              Real-time dispensing verification, drug stock tracking, batch expirations, and cross-facility allergy safety checks.
+            </p>
+          </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Filter medication or patient..."
-            value={filterPatient}
-            onChange={(e) => setFilterPatient(e.target.value)}
-            className="w-full pl-9 pr-4 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-hidden"
-          />
+          {/* Sub Navigation Toggle */}
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+            <button
+              onClick={() => setActiveTab('queue')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'queue' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              Prescription Queue ({queue.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('inventory')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-md flex items-center gap-1.5 transition ${activeTab === 'inventory' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              <Package className="w-3.5 h-3.5" />
+              Drug Inventory ({inventory.length})
+            </button>
+          </div>
         </div>
       </div>
+
+      {activeTab === 'inventory' ? (
+        /* MEDICATION INVENTORY & BATCH CONTROL VIEW */
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
+            <div className="relative w-full sm:w-80">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search drug, generic name, or batch..."
+                value={filterStock}
+                onChange={(e) => setFilterStock(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-3 w-full sm:w-auto">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyLowStock}
+                  onChange={(e) => setOnlyLowStock(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                Show Low Stock Only
+              </label>
+
+              <button
+                onClick={fetchInventory}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg flex items-center gap-1.5 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                  <Package className="w-4 h-4 text-indigo-600" />
+                  Facility Pharmaceutical Stock Ledger
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Stock levels tracked in real-time with threshold alerts and expiration monitoring.
+                </p>
+              </div>
+              <span className="text-xs font-bold px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-full border border-indigo-100">
+                {currentFacility?.name || 'All Facilities'}
+              </span>
+            </div>
+
+            {inventoryLoading ? (
+              <div className="p-8 text-center text-slate-400 text-xs">Loading pharmaceutical inventory...</div>
+            ) : filteredInventory.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 text-xs">No medication items match your criteria.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
+                    <tr>
+                      <th className="py-3 px-4">Medication & Strength</th>
+                      <th className="py-3 px-4">Generic / Form</th>
+                      <th className="py-3 px-4">Batch Number</th>
+                      <th className="py-3 px-4">Units in Stock</th>
+                      <th className="py-3 px-4">Expiry Date</th>
+                      <th className="py-3 px-4">Storage Location</th>
+                      <th className="py-3 px-4 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredInventory.map(item => {
+                      const isLow = item.quantity_in_stock <= item.min_threshold_alert;
+                      const isExpiring = new Date(item.expiry_date) < new Date(Date.now() + 60 * 86400000);
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/50 transition">
+                          <td className="py-3 px-4">
+                            <div className="font-bold text-slate-900">{item.medication_name}</div>
+                            <div className="font-mono text-[10px] text-slate-400">{item.strength}</div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-medium text-slate-700">{item.generic_name || '—'}</div>
+                            <div className="text-[10px] text-slate-400 font-bold">{item.dosage_form}</div>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-slate-600 font-medium">
+                            {item.batch_number}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className={`font-bold ${isLow ? 'text-rose-600' : 'text-slate-800'}`}>
+                              {item.quantity_in_stock} units
+                            </div>
+                            <div className="text-[10px] text-slate-400">Min: {item.min_threshold_alert}</div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className={`font-medium ${isExpiring ? 'text-amber-600 font-bold' : 'text-slate-700'}`}>
+                              {item.expiry_date}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-slate-500 font-medium">
+                            {item.storage_location || 'Main Pharmacy'}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {isLow ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                <AlertTriangle className="w-3 h-3 text-rose-600" /> Low Stock
+                              </span>
+                            ) : isExpiring ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                Expiring Soon
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Sufficient
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* STANDARD PRESCRIPTION QUEUE VIEW */
+        <div className="space-y-6">
+          <div className="relative w-full sm:w-72">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Filter medication or patient..."
+              value={filterPatient}
+              onChange={(e) => setFilterPatient(e.target.value)}
+              className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
+            />
+          </div>
 
       {/* Safety Engine Simulation Bar */}
       <div className="p-4 bg-gradient-to-r from-indigo-50 to-sky-50 border border-indigo-100 rounded-xl space-y-3">
@@ -228,6 +405,8 @@ export default function PharmacyModule({
           </div>
         )}
       </div>
+        </div>
+      )}
     </div>
   );
 }

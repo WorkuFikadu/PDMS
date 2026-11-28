@@ -378,6 +378,37 @@ CREATE TABLE IF NOT EXISTS sms_logs (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 24. Pharmacy & Medication Stock Inventory
+CREATE TABLE IF NOT EXISTS pharmacy_inventory (
+    id VARCHAR(64) PRIMARY KEY,
+    facility_id VARCHAR(64) NOT NULL REFERENCES facilities(id) ON DELETE CASCADE,
+    medication_name VARCHAR(255) NOT NULL,
+    generic_name VARCHAR(255),
+    dosage_form VARCHAR(64) NOT NULL,
+    strength VARCHAR(64) NOT NULL,
+    batch_number VARCHAR(64) NOT NULL,
+    quantity_in_stock INTEGER DEFAULT 0,
+    min_threshold_alert INTEGER DEFAULT 50,
+    unit_cost_etb NUMERIC(10,2) DEFAULT 0,
+    expiry_date DATE NOT NULL,
+    storage_location VARCHAR(128),
+    is_essential BOOLEAN DEFAULT TRUE,
+    last_restocked TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 25. Hospital Beds & Real-Time Ward Capacity
+CREATE TABLE IF NOT EXISTS hospital_beds (
+    id VARCHAR(64) PRIMARY KEY,
+    facility_id VARCHAR(64) NOT NULL REFERENCES facilities(id) ON DELETE CASCADE,
+    ward_name VARCHAR(128) NOT NULL,
+    bed_number VARCHAR(64) NOT NULL,
+    bed_type VARCHAR(64) DEFAULT 'STANDARD',
+    status VARCHAR(32) DEFAULT 'AVAILABLE',
+    current_patient_id VARCHAR(64) REFERENCES patients(id) ON DELETE SET NULL,
+    admission_id VARCHAR(64),
+    last_cleaned TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Strategic Indices for Ultra-Fast Search across 100M+ Records
 CREATE INDEX IF NOT EXISTS idx_patients_fayda ON patients(fayda_fin);
 CREATE INDEX IF NOT EXISTS idx_patients_npdms ON patients(npdms_id);

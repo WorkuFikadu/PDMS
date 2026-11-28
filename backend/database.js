@@ -439,6 +439,40 @@ function initDatabase() {
       simulated INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now'))
     );
+
+    -- PHARMACY & MEDICATION STOCK INVENTORY
+    CREATE TABLE IF NOT EXISTS pharmacy_inventory (
+      id TEXT PRIMARY KEY,
+      facility_id TEXT NOT NULL,
+      medication_name TEXT NOT NULL,
+      generic_name TEXT,
+      dosage_form TEXT NOT NULL,    -- TABLET, CAPSULE, SYRUP, INJECTION, OINTMENT
+      strength TEXT NOT NULL,       -- e.g. 500mg, 250mg/5ml
+      batch_number TEXT NOT NULL,
+      quantity_in_stock INTEGER DEFAULT 0,
+      min_threshold_alert INTEGER DEFAULT 50,
+      unit_cost_etb REAL DEFAULT 0,
+      expiry_date TEXT NOT NULL,    -- YYYY-MM-DD
+      storage_location TEXT,
+      is_essential INTEGER DEFAULT 1,
+      last_restocked TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (facility_id) REFERENCES facilities(id)
+    );
+
+    -- HOSPITAL BEDS & WARD CAPACITY TRACKER
+    CREATE TABLE IF NOT EXISTS hospital_beds (
+      id TEXT PRIMARY KEY,
+      facility_id TEXT NOT NULL,
+      ward_name TEXT NOT NULL,      -- ICU, EMERGENCY, SURGICAL_WARD_A, MEDICAL_WARD_B, PEDIATRIC, MATERNITY
+      bed_number TEXT NOT NULL,
+      bed_type TEXT DEFAULT 'STANDARD', -- STANDARD, ICU_VENTILATOR, OXYGEN_SUPPORT, ISOLATION
+      status TEXT DEFAULT 'AVAILABLE',  -- AVAILABLE, OCCUPIED, CLEANING, MAINTENANCE
+      current_patient_id TEXT,
+      admission_id TEXT,
+      last_cleaned TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (facility_id) REFERENCES facilities(id),
+      FOREIGN KEY (current_patient_id) REFERENCES patients(id)
+    );
   `);
   console.log('NPDMS Database schema initialized successfully.');
 

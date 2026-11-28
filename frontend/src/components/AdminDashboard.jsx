@@ -121,6 +121,7 @@ function Section({ title, icon: Icon, children, action }) {
 // ─── Tabs ────────────────────────────────────────────────────────
 const TABS = [
   { id: 'overview',   label: 'Overview',         icon: BarChart3 },
+  { id: 'sentinel',   label: '🩺 Health Sentinel', icon: Activity },
   { id: 'alerts',     label: 'System Alerts',    icon: Bell },
   { id: 'security',   label: '🛡️ Cyber Defense', icon: ShieldAlert },
   { id: 'sms',        label: '📱 SMS Gateway',   icon: Smartphone },
@@ -177,6 +178,45 @@ export default function AdminDashboard({ currentUser, t }) {
   const [testPhone, setTestPhone] = useState('+251911234567');
   const [testMessage, setTestMessage] = useState('NPDMS Security Notification: System broadcast via Ethio Telecom/AfricasTalking Gateway.');
   const [sendingSms, setSendingSms] = useState(false);
+
+  // Health Sentinel Telemetry State
+  const [sentinelData, setSentinelData] = useState(null);
+  const [sentinelLoading, setSentinelLoading] = useState(false);
+  const [runningJob, setRunningJob] = useState('');
+
+  const fetchSentinelData = useCallback(async () => {
+    setSentinelLoading(true);
+    try {
+      const res = await apiFetch('/api/admin/health-sentinel/status');
+      if (res.ok) {
+        const data = await res.json();
+        setSentinelData(data);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setSentinelLoading(false);
+    }
+  }, []);
+
+  const triggerSentinelJob = async (jobName) => {
+    setRunningJob(jobName);
+    try {
+      const res = await apiFetch('/api/admin/health-sentinel/run-job', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ job: jobName })
+      });
+      if (res.ok) {
+        showToast(`🩺 Sentinel Job [${jobName.toUpperCase()}] executed successfully`);
+        await fetchSentinelData();
+      }
+    } catch (e) {
+      showToast(`❌ Job execution error: ${e.message}`);
+    } finally {
+      setRunningJob('');
+    }
+  };
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3500); };
 
@@ -328,6 +368,7 @@ export default function AdminDashboard({ currentUser, t }) {
   useEffect(() => { loadAll(); }, []);
   useEffect(() => { fetchAudit(); }, [fetchAudit]);
   useEffect(() => { if (activeTab === 'sms') fetchSmsLogs(); }, [fetchSmsLogs, activeTab]);
+  useEffect(() => { if (activeTab === 'sentinel') fetchSentinelData(); }, [fetchSentinelData, activeTab]);
 
   // ── Toggle user active ────────────────────────────────────────
   const toggleUser = async (user) => {
@@ -1750,6 +1791,167 @@ export default function AdminDashboard({ currentUser, t }) {
               </div>
             )}
           </Section>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════
+          TAB: HEALTH SENTINEL TELEMETRY & BACKGROUND JOBS
+      ══════════════════════════════════════════════════════════ */}
+      {activeTab === 'sentinel' && (
+        <div className="space-y-6">
+          {/* Header Banner */}
+          <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-700 rounded-2xl p-6 text-white shadow-md">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <Activity className="w-6 h-6 text-emerald-200 animate-pulse" />
+                  <h2 className="text-xl font-black tracking-tight">National Health Sentinel & Background Telemetry</h2>
+                  <span className="bg-white/20 text-white text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-xs">
+                    ACTIVE MONITOR
+                  </span>
+                </div>
+                <p className="text-xs text-white/80 max-w-2xl">
+                  Automated background health daemons scanning appointment T-24h SMS reminders, pharmaceutical low-stock/expiry, hospital bed capacity saturation, and emergency blood bank shortages.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => triggerSentinelJob('all')}
+                  disabled={!!runningJob || sentinelLoading}
+                  className="px-4 py-2 bg-white text-emerald-800 hover:bg-emerald-50 text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${runningJob ? 'animate-spin' : ''}`} />
+                  {runningJob ? 'Running Daemons...' : 'Trigger All Jobs Now'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Metrics Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-slate-500 mb-2">
+                <span className="text-xs font-bold uppercase tracking-wider">SMS Reminders</span>
+                <Clock className="w-4 h-4 text-sky-600" />
+              </div>
+              <div className="text-2xl font-black text-slate-900">
+                {sentinelData?.results?.appointments?.sent ?? 0}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+                <span>Dispatched today</span>
+                <button
+                  onClick={() => triggerSentinelJob('appointments')}
+                  disabled={!!runningJob}
+                  className="text-sky-600 hover:underline font-bold text-[10px]"
+                >
+                  Run &rarr;
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-slate-500 mb-2">
+                <span className="text-xs font-bold uppercase tracking-wider">Low Stock Drugs</span>
+                <Pill className="w-4 h-4 text-rose-600" />
+              </div>
+              <div className="text-2xl font-black text-rose-600">
+                {sentinelData?.results?.pharmacy?.lowStockCount ?? 0}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+                <span>Items below alert threshold</span>
+                <button
+                  onClick={() => triggerSentinelJob('pharmacy')}
+                  disabled={!!runningJob}
+                  className="text-rose-600 hover:underline font-bold text-[10px]"
+                >
+                  Audit &rarr;
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-slate-500 mb-2">
+                <span className="text-xs font-bold uppercase tracking-wider">Wards Monitored</span>
+                <Bed className="w-4 h-4 text-indigo-600" />
+              </div>
+              <div className="text-2xl font-black text-slate-900">
+                {sentinelData?.results?.beds?.totalWardsTracked ?? 0}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+                <span>{sentinelData?.results?.beds?.criticalWards?.length || 0} critical capacity</span>
+                <button
+                  onClick={() => triggerSentinelJob('beds')}
+                  disabled={!!runningJob}
+                  className="text-indigo-600 hover:underline font-bold text-[10px]"
+                >
+                  Scan &rarr;
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+              <div className="flex items-center justify-between text-slate-500 mb-2">
+                <span className="text-xs font-bold uppercase tracking-wider">Blood Shortages</span>
+                <Droplets className="w-4 h-4 text-red-600" />
+              </div>
+              <div className="text-2xl font-black text-red-600">
+                {sentinelData?.results?.blood?.criticalShortageCount ?? 0}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+                <span>Units &le; 5 at bank</span>
+                <button
+                  onClick={() => triggerSentinelJob('blood')}
+                  disabled={!!runningJob}
+                  className="text-red-600 hover:underline font-bold text-[10px]"
+                >
+                  Check &rarr;
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Details Tables */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Section title="Critical Drug Stock Alerts" icon={Pill}>
+              {sentinelData?.results?.pharmacy?.lowStockItems?.length > 0 ? (
+                <div className="space-y-2.5">
+                  {sentinelData.results.pharmacy.lowStockItems.map((item, i) => (
+                    <div key={i} className="flex items-center justify-between p-2.5 bg-rose-50 border border-rose-100 rounded-lg text-xs">
+                      <div>
+                        <div className="font-bold text-rose-950">{item.name}</div>
+                        <div className="text-[10px] text-slate-500">{item.facility}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-bold text-rose-700">{item.remaining} units remaining</div>
+                        <div className="text-[10px] text-slate-400">Min alert: {item.min}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-6 text-slate-400 text-xs">All essential medications are above minimum threshold levels.</div>
+              )}
+            </Section>
+
+            <Section title="Hospital Ward Occupancy Saturation" icon={Bed}>
+              {sentinelData?.results?.beds?.summary?.length > 0 ? (
+                <div className="space-y-3">
+                  {sentinelData.results.beds.summary.map((ward, i) => (
+                    <MiniBar
+                      key={i}
+                      label={`${ward.ward_name} (${ward.occupied_beds}/${ward.total_beds} beds)`}
+                      value={ward.occupied_beds}
+                      max={ward.total_beds}
+                      color={ward.occupancy_rate >= 85 ? 'bg-rose-500' : ward.occupancy_rate >= 50 ? 'bg-amber-500' : 'bg-emerald-500'}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-6 text-slate-400 text-xs">No active inpatient wards reporting capacity.</div>
+              )}
+            </Section>
+          </div>
         </div>
       )}
 
