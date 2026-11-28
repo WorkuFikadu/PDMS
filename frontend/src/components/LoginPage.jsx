@@ -1133,15 +1133,31 @@ export default function LoginPage({
       </main>
 
       {/* 3. FOOTER */}
-      <footer className="px-6 py-4 border-t border-slate-800/80 bg-slate-950/60 backdrop-blur-md flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2">
-        <div className="flex items-center gap-2">
-          <Shield className="w-4 h-4 text-emerald-500" />
-          <span>FDRE Ministry of Health (MOH) · National Health Information Network (NHIN)</span>
+      <footer className="px-6 py-4 border-t border-slate-800/80 bg-slate-950/60 backdrop-blur-md flex flex-col items-center gap-2 text-xs text-slate-500">
+        <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Shield className="w-4 h-4 text-emerald-500" />
+            <span>FDRE Ministry of Health (MOH) · National Health Information Network (NHIN)</span>
+          </div>
+          <div className="flex items-center gap-4 text-[11px]">
+            <span>Proclamation No. 1110/2019</span>
+            <span>HL7 FHIR R4 Compliant</span>
+            <span>Fayda MOSIP v1.2</span>
+          </div>
         </div>
-        <div className="flex items-center gap-4 text-[11px]">
-          <span>Proclamation No. 1110/2019</span>
-          <span>HL7 FHIR R4 Compliant</span>
-          <span>Fayda MOSIP v1.2</span>
+        {/* Developer Credit */}
+        <div className="flex items-center gap-1.5 text-[11px] text-slate-600 border-t border-slate-800/60 w-full pt-2 justify-center">
+          <span>🛠 Designed &amp; Developed by</span>
+          <a
+            href="https://my-portfolio-psi-indol-75.vercel.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-sky-400 hover:text-sky-300 underline underline-offset-2 transition-colors"
+          >
+            Worku Fikadu
+          </a>
+          <span className="text-slate-700">·</span>
+          <span className="text-slate-600">NPDMS Ethiopia © {new Date().getFullYear()}</span>
         </div>
       </footer>
 

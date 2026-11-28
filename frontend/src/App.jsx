@@ -508,6 +508,21 @@ export default function App() {
         </main>
       </div>
 
+      {/* Developer credit — slim footer bar visible on all app pages */}
+      <div className="shrink-0 bg-slate-900/80 border-t border-slate-200/10 backdrop-blur-sm px-4 py-1.5 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 select-none">
+        <span>🛠 Designed &amp; Developed by</span>
+        <a
+          href="https://my-portfolio-psi-indol-75.vercel.app/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-sky-400 hover:text-sky-300 underline underline-offset-2 transition-colors"
+        >
+          Worku Fikadu
+        </a>
+        <span className="text-slate-600">·</span>
+        <span>NPDMS Ethiopia © {new Date().getFullYear()}</span>
+      </div>
+
       {/* QUICK OFFLINE CONSULTATION MODAL */}
       {showOfflineModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
