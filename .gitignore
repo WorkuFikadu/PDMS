@@ -5,3 +5,4 @@ frontend/dist/
 backend/npdms.sqlite
 .env
 .DS_Store
+patient_records/

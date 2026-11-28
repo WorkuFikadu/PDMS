@@ -9,6 +9,7 @@ import {
 import AiCopilotModal from './AiCopilotModal';
 import DigitalHealthCardModal from './DigitalHealthCardModal';
 import ClinicalTransferBriefModal from './ClinicalTransferBriefModal';
+import PrintSummaryModal from './PrintSummaryModal';
 
 export default function LongitudinalEHR({
   patientId, currentFacility, currentUser, onRefresh, t
@@ -24,6 +25,7 @@ export default function LongitudinalEHR({
   const [showAiModal, setShowAiModal] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
   const [showBriefModal, setShowBriefModal] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
   const [fhirData, setFhirData] = useState(null);
 
   // New Encounter Form
@@ -389,6 +391,15 @@ export default function LongitudinalEHR({
             >
               <Printer className="w-4 h-4 text-amber-600" />
               <span>Transfer Brief</span>
+            </button>
+
+            <button
+              onClick={() => setShowPrintModal(true)}
+              className="flex items-center gap-2 px-3 py-2.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-300 font-semibold rounded-xl text-xs transition"
+              title="Print or save patient summary as PDF"
+            >
+              <Printer className="w-4 h-4 text-purple-600" />
+              <span>Print Summary</span>
             </button>
 
             <button
@@ -1105,6 +1116,15 @@ export default function LongitudinalEHR({
           currentFacility={currentFacility}
           currentUser={currentUser}
           onClose={() => setShowBriefModal(false)}
+        />
+      )}
+
+      {/* 10. PRINT SUMMARY MODAL */}
+      {showPrintModal && patientData && (
+        <PrintSummaryModal
+          patient={patientData}
+          encounters={encounters}
+          onClose={() => setShowPrintModal(false)}
         />
       )}
     </div>
